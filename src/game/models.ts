@@ -1864,6 +1864,449 @@ export function createPolicePistolModel(): THREE.Group {
   return gun;
 }
 
+// Cached geometries & materials for the low-poly faceted bullet cartridge
+// (matching reference: octagonal brass casing with extractor groove & rim flange + copper-rose ogive nose).
+let _bulletParts: {
+  rimGeo: THREE.CylinderGeometry;
+  grooveGeo: THREE.CylinderGeometry;
+  caseGeo: THREE.CylinderGeometry;
+  mouthGeo: THREE.CylinderGeometry;
+  bandGeo: THREE.CylinderGeometry;
+  shoulderGeo: THREE.CylinderGeometry;
+  tipGeo: THREE.ConeGeometry;
+  brassMat: THREE.MeshStandardMaterial;
+  grooveMat: THREE.MeshStandardMaterial;
+  copperMat: THREE.MeshStandardMaterial;
+} | null = null;
+
+function getBulletParts() {
+  if (_bulletParts) return _bulletParts;
+  const makeCyl = (rt: number, rb: number, h: number) => {
+    const g = new THREE.CylinderGeometry(rt, rb, h, 8);
+    g.rotateX(Math.PI / 2);
+    return g;
+  };
+  const tipGeo = new THREE.ConeGeometry(0.025, 0.028, 8);
+  tipGeo.rotateX(Math.PI / 2);
+
+  _bulletParts = {
+    rimGeo: makeCyl(0.044, 0.044, 0.015),
+    grooveGeo: makeCyl(0.032, 0.032, 0.018),
+    caseGeo: makeCyl(0.044, 0.044, 0.112),
+    mouthGeo: makeCyl(0.0385, 0.044, 0.008),
+    bandGeo: makeCyl(0.037, 0.0385, 0.038),
+    shoulderGeo: makeCyl(0.025, 0.037, 0.038),
+    tipGeo,
+    brassMat: new THREE.MeshStandardMaterial({
+      color: 0xd4c986,
+      emissive: 0x3b3316,
+      emissiveIntensity: 0.25,
+      roughness: 0.48,
+      metalness: 0.38,
+      flatShading: true,
+    }),
+    grooveMat: new THREE.MeshStandardMaterial({
+      color: 0xb5a866,
+      roughness: 0.58,
+      metalness: 0.35,
+      flatShading: true,
+    }),
+    copperMat: new THREE.MeshStandardMaterial({
+      color: 0xd88369,
+      emissive: 0x5c2414,
+      emissiveIntensity: 0.28,
+      roughness: 0.46,
+      metalness: 0.32,
+      flatShading: true,
+    }),
+  };
+  return _bulletParts;
+}
+
+/**
+ * Low-poly octagonal bullet cartridge matching reference:
+ * pale brass rim flange & extractor groove, straight 8-sided brass casing,
+ * beveled mouth, and faceted salmon/copper-rose ogive nose pointing along +Z.
+ */
+export function createBulletModel(): THREE.Group {
+  const p = getBulletParts();
+  const bullet = new THREE.Group();
+
+  const rim = new THREE.Mesh(p.rimGeo, p.brassMat);
+  rim.position.z = -0.105;
+
+  const groove = new THREE.Mesh(p.grooveGeo, p.grooveMat);
+  groove.position.z = -0.089;
+
+  const casing = new THREE.Mesh(p.caseGeo, p.brassMat);
+  casing.position.z = -0.024;
+
+  const mouth = new THREE.Mesh(p.mouthGeo, p.brassMat);
+  mouth.position.z = 0.036;
+
+  const band = new THREE.Mesh(p.bandGeo, p.copperMat);
+  band.position.z = 0.058;
+
+  const shoulder = new THREE.Mesh(p.shoulderGeo, p.copperMat);
+  shoulder.position.z = 0.096;
+
+  const tip = new THREE.Mesh(p.tipGeo, p.copperMat);
+  tip.position.z = 0.129;
+
+  bullet.add(rim, groove, casing, mouth, band, shoulder, tip);
+  return bullet;
+}
+
+// Cached flat-shaded materials for the rusted broken car hulk matching user's reference image.
+let _wreckMats: {
+  rust: THREE.MeshStandardMaterial;
+  tan: THREE.MeshStandardMaterial;
+  steel: THREE.MeshStandardMaterial;
+  bumper: THREE.MeshStandardMaterial;
+  cavity: THREE.MeshStandardMaterial;
+  wheelDark: THREE.MeshStandardMaterial;
+} | null = null;
+
+function getWreckMats() {
+  if (_wreckMats) return _wreckMats;
+  _wreckMats = {
+    rust: new THREE.MeshStandardMaterial({
+      color: 0x826345, // Warm matte rusted brown body shell
+      roughness: 0.94,
+      metalness: 0.08,
+      flatShading: true,
+    }),
+    tan: new THREE.MeshStandardMaterial({
+      color: 0x9e8b6f, // Weathered khaki-tan oxidation patches & inner wheel wells
+      roughness: 0.92,
+      metalness: 0.06,
+      flatShading: true,
+    }),
+    steel: new THREE.MeshStandardMaterial({
+      color: 0xaab0bd, // Bare peeled light steel-gray metal patches & recessed grille
+      roughness: 0.78,
+      metalness: 0.16,
+      flatShading: true,
+    }),
+    bumper: new THREE.MeshStandardMaterial({
+      color: 0x25282c, // Matte charcoal-black lower bumper & trim
+      roughness: 0.9,
+      metalness: 0.15,
+      flatShading: true,
+    }),
+    cavity: new THREE.MeshStandardMaterial({
+      color: 0x6f5339, // Shaded interior rusted floor pan
+      roughness: 0.96,
+      metalness: 0.05,
+      flatShading: true,
+    }),
+    wheelDark: new THREE.MeshStandardMaterial({
+      color: 0x1e2024, // Dark tire arcs peeking inside the cabin arches & crooked wheels
+      roughness: 0.92,
+      metalness: 0.1,
+      flatShading: true,
+    }),
+  };
+  return _wreckMats;
+}
+
+function makeFlatPatch(
+  pts: Array<[number, number]>,
+  thickness: number,
+  mat: THREE.Material
+): THREE.Mesh {
+  const shape = new THREE.Shape();
+  shape.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    shape.lineTo(pts[i][0], pts[i][1]);
+  }
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+  geo.rotateX(Math.PI / 2);
+  return new THREE.Mesh(geo, mat);
+}
+
+/**
+ * Hollow rusted-out broken car hulk matching reference:
+ * warm rusted brown shell, khaki-tan and bare light-gray steel patches,
+ * completely open/shattered windshield & side windows, hollow interior revealing
+ * rounded tan inner wheel-well arches with black tire wedges, recessed wide
+ * light-gray front grille bar, thick dark charcoal lower bumper, and crooked wheels.
+ * Front faces +Z, base sits at y = 0.
+ */
+export function createBrokenCarModel(
+  targetWidth = 1.98,
+  targetLength = 4.55
+): THREE.Group {
+  const m = getWreckMats();
+  const root = new THREE.Group();
+  root.name = 'brokenCarShell';
+
+  const body = new THREE.Group();
+  root.add(body);
+
+  // --- Lower dark charcoal bumpers & rocker skirt ---
+  const lowerFloor = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.24, 4.38), m.bumper);
+  lowerFloor.position.set(0, 0.26, 0);
+  lowerFloor.castShadow = true;
+  lowerFloor.receiveShadow = true;
+  body.add(lowerFloor);
+
+  const frontBumperLow = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.28, 0.44), m.bumper);
+  frontBumperLow.position.set(0, 0.28, 2.08);
+  frontBumperLow.castShadow = true;
+  body.add(frontBumperLow);
+
+  const rearBumperLow = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.30, 0.42), m.bumper);
+  rearBumperLow.position.set(0, 0.30, -2.08);
+  rearBumperLow.castShadow = true;
+  body.add(rearBumperLow);
+
+  // --- Front fascia with wide recessed light-gray grille bar ---
+  const frontMid = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.14, 0.32), m.rust);
+  frontMid.position.set(0, 0.46, 2.10);
+  body.add(frontMid);
+
+  const grilleRecess = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.22, 0.08), m.steel);
+  grilleRecess.position.set(0, 0.62, 2.15);
+  body.add(grilleRecess);
+
+  const frontCheekL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.34), m.rust);
+  frontCheekL.position.set(-0.85, 0.62, 2.05);
+  frontCheekL.rotation.y = -0.18;
+  const frontCheekR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.34), m.rust);
+  frontCheekR.position.set(0.85, 0.62, 2.05);
+  frontCheekR.rotation.y = 0.18;
+  body.add(frontCheekL, frontCheekR);
+
+  const frontBrow = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.14, 0.34), m.rust);
+  frontBrow.position.set(0, 0.78, 2.04);
+  frontBrow.rotation.x = 0.12;
+  body.add(frontBrow);
+
+  // --- Bent rusted front hood (slopes slightly forward toward +Z) ---
+  const hoodGroup = new THREE.Group();
+  hoodGroup.position.set(0, 0.68, 1.38);
+  hoodGroup.rotation.x = 0.085;
+  body.add(hoodGroup);
+
+  const hoodBase = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.36, 1.46), m.rust);
+  hoodBase.castShadow = true;
+  hoodBase.receiveShadow = true;
+  hoodGroup.add(hoodBase);
+
+  // Crumpled hood lip edge across front
+  const hoodLip = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.07, 0.16), m.rust);
+  hoodLip.position.set(0, 0.18, 0.66);
+  hoodLip.rotation.z = -0.02;
+  hoodGroup.add(hoodLip);
+
+  // Hood oxidation patches (flush on top of hoodBase where y = +0.18)
+  // Viewer's right = +X, viewer's left = -X when looking at the front (+Z).
+  const hoodTanPatch = makeFlatPatch(
+    [
+      [0.06, -0.52],
+      [0.52, -0.40],
+      [0.92, 0.02],
+      [0.93, 0.56],
+      [0.24, 0.62],
+      [0.06, 0.14],
+    ],
+    0.032,
+    m.tan
+  );
+  hoodTanPatch.position.set(0, 0.214, 0.14);
+  hoodGroup.add(hoodTanPatch);
+
+  // Bare steel triangle on front-right tip (+X, +Z)
+  const hoodSteelCorner = makeFlatPatch(
+    [
+      [0.56, 0.44],
+      [0.93, 0.16],
+      [0.93, 0.62],
+    ],
+    0.036,
+    m.steel
+  );
+  hoodSteelCorner.position.set(0, 0.218, 0.14);
+  hoodGroup.add(hoodSteelCorner);
+
+  // Weathered tan strip along windshield cowl (rear edge of hood, negative Z)
+  const cowlTan = makeFlatPatch(
+    [
+      [-0.78, -0.68],
+      [0.58, -0.68],
+      [0.34, -0.44],
+      [-0.18, -0.34],
+      [-0.66, -0.48],
+    ],
+    0.03,
+    m.tan
+  );
+  cowlTan.position.set(0, 0.214, 0.0);
+  hoodGroup.add(cowlTan);
+
+  // --- Side body walls & fenders (angled hollow cabin walls) ---
+  for (const side of [-1, 1] as const) {
+    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 4.02), m.rust);
+    sideWall.position.set(side * 0.90, 0.62, -0.02);
+    sideWall.rotation.z = side * -0.08;
+    sideWall.castShadow = true;
+    sideWall.receiveShadow = true;
+    body.add(sideWall);
+
+    const sideBelt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 3.86), m.rust);
+    sideBelt.position.set(side * 0.87, 0.88, -0.04);
+    body.add(sideBelt);
+  }
+
+  // Bare light-gray steel patch on front-left fender (viewer's left = -X)
+  const fenderSteelL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, 0.92), m.steel);
+  fenderSteelL.position.set(-0.91, 0.66, 1.48);
+  fenderSteelL.rotation.z = 0.08;
+  fenderSteelL.rotation.x = 0.06;
+  body.add(fenderSteelL);
+
+  // --- Hollow open cabin interior & iconic inner rounded wheel-well arches ---
+  const cabinFloor = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.10, 2.08), m.cavity);
+  cabinFloor.position.set(0, 0.42, -0.20);
+  cabinFloor.receiveShadow = true;
+  body.add(cabinFloor);
+
+  // Lower dashboard bulkhead ridge inside cabin base
+  const dashBase = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.24, 0.34), m.rust);
+  dashBase.position.set(0, 0.56, 0.62);
+  body.add(dashBase);
+
+  // Curved beige/tan inner wheel wells sticking into the hollow cabin (visible through open windshield!)
+  const archGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.28, 9, 1, false, 0, Math.PI);
+  archGeo.rotateZ(Math.PI / 2);
+  const innerTireGeo = new THREE.CylinderGeometry(0.30, 0.30, 0.16, 8);
+  innerTireGeo.rotateZ(Math.PI / 2);
+
+  for (const side of [-1, 1] as const) {
+    const well = new THREE.Mesh(archGeo, m.tan);
+    well.position.set(side * 0.68, 0.47, -0.34);
+    well.castShadow = true;
+    body.add(well);
+
+    const innerTire = new THREE.Mesh(innerTireGeo, m.wheelDark);
+    innerTire.position.set(side * 0.54, 0.48, -0.34);
+    body.add(innerTire);
+  }
+
+  // --- Rear trunk deck (rusted brown with subtle weathered patches) ---
+  const rearDeck = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.46, 1.18), m.rust);
+  rearDeck.position.set(0, 0.68, -1.62);
+  rearDeck.rotation.x = -0.06;
+  rearDeck.castShadow = true;
+  rearDeck.receiveShadow = true;
+  body.add(rearDeck);
+
+  const rearBar = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.18, 0.08), m.steel);
+  rearBar.position.set(0, 0.64, -2.20);
+  body.add(rearBar);
+
+  const trunkTan = makeFlatPatch(
+    [
+      [-0.65, -0.4],
+      [0.25, -0.45],
+      [0.10, 0.28],
+      [-0.58, 0.22],
+    ],
+    0.03,
+    m.tan
+  );
+  trunkTan.position.set(0, 0.92, -1.62);
+  trunkTan.rotation.x = -0.06;
+  body.add(trunkTan);
+
+  // --- Hollow open greenhouse (pillars + roof panel, ZERO glass!) ---
+  const addPillar = (
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    thickness: number,
+    mat: THREE.Material
+  ) => {
+    const p1 = new THREE.Vector3(x1, y1, z1);
+    const p2 = new THREE.Vector3(x2, y2, z2);
+    const len = p1.distanceTo(p2);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(thickness, len, thickness), mat);
+    mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+    const dir = new THREE.Vector3().subVectors(p2, p1).normalize();
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    mesh.castShadow = true;
+    body.add(mesh);
+  };
+
+  // Left A-pillar (rusted brown), Right A-pillar (bare light-gray steel matching reference!)
+  addPillar(-0.84, 0.88, 0.80, -0.74, 1.44, 0.26, 0.11, m.rust);
+  addPillar(0.84, 0.88, 0.80, 0.74, 1.44, 0.26, 0.12, m.steel);
+
+  // B-pillars & C-pillars (thin rusted/tan frame with open hollow side windows)
+  addPillar(-0.84, 0.88, -0.22, -0.74, 1.44, -0.22, 0.08, m.tan);
+  addPillar(0.84, 0.88, -0.22, 0.74, 1.44, -0.22, 0.08, m.steel);
+  addPillar(-0.82, 0.88, -1.16, -0.74, 1.43, -0.84, 0.12, m.rust);
+  addPillar(0.82, 0.88, -1.16, 0.74, 1.43, -0.84, 0.12, m.rust);
+
+  // Roof panel (rusted brown) + front header + large irregular bare steel-gray patch!
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.09, 1.24), m.rust);
+  roof.position.set(0, 1.44, -0.32);
+  roof.castShadow = true;
+  roof.receiveShadow = true;
+  body.add(roof);
+
+  const roofHeaderSteel = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.095, 0.14), m.steel);
+  roofHeaderSteel.position.set(0.20, 1.44, 0.25);
+  body.add(roofHeaderSteel);
+
+  const roofSteelPatch = makeFlatPatch(
+    [
+      [-0.48, 0.18],
+      [-0.24, 0.58],
+      [0.24, 0.62],
+      [0.74, 0.42],
+      [0.74, -0.26],
+      [0.12, -0.32],
+      [-0.36, -0.18],
+    ],
+    0.032,
+    m.steel
+  );
+  roofSteelPatch.position.set(0, 1.505, -0.32);
+  body.add(roofSteelPatch);
+
+  // Subtle side steel strip peeking along top right roof rail (+X)
+  const rightRailSteel = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.08, 0.66), m.steel);
+  rightRailSteel.position.set(0.75, 1.44, -0.02);
+  body.add(rightRailSteel);
+
+  // --- Crooked, sunken matte charcoal wheels ---
+  const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 8);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const wheelCoords: Array<[number, number, number, number]> = [
+    [-0.90, 0.32, 1.38, 0.14],
+    [0.90, 0.30, 1.38, -0.16],
+    [-0.90, 0.31, -1.36, -0.10],
+    [0.90, 0.29, -1.36, 0.12],
+  ];
+  for (const [wx, wy, wz, tilt] of wheelCoords) {
+    const w = new THREE.Mesh(wheelGeo, m.wheelDark);
+    w.position.set(wx, wy, wz);
+    w.rotation.z = tilt;
+    w.castShadow = true;
+    root.add(w);
+  }
+
+  // Scale uniformly to match the broken vehicle's footprint
+  root.scale.set(targetWidth / 1.98, 1, targetLength / 4.55);
+  return root;
+}
+
 /**
  * Low-poly matte-black ballistic POLICE riot shield matching reference:
  * arched polygonal top, chamfered bottom corners, real rectangular viewport hole

@@ -17,6 +17,8 @@ import {
   applyVehicleConfig,
   createBattleTankModel,
   createBossMechModel,
+  createBrokenCarModel,
+  createBulletModel,
   createCivilianModel,
   createDropModel,
   createFlyableHeliModel,
@@ -92,6 +94,9 @@ interface WorldVehicle {
   knockVz?: number;
   knockSpin?: number;
   knockTimer?: number;
+  hitCount?: number;
+  broken?: boolean;
+  smokeTimer?: number;
 }
 
 interface CivilianActor {
@@ -224,7 +229,7 @@ interface HeliActor {
 }
 
 interface Projectile {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   x: number;
   y: number;
   z: number;
@@ -245,6 +250,7 @@ interface Particle {
   life: number;
   maxLife: number;
   scaleRate: number;
+  rise?: boolean;
 }
 
 interface ShockwaveRing {
@@ -1425,6 +1431,8 @@ export class ViceGameEngine {
     if (this.activeVehicle) {
       // Repair & refresh active ride
       this.activeVehicle.hull = this.activeVehicle.maxHull;
+      this.activeVehicle.hitCount = 0;
+      this.activeVehicle.broken = false;
       this.nitro = 100;
       this.showToast('Vehicle repaired & turbo recharged', 'cyan');
       this.audio.playCustomize();
@@ -2245,10 +2253,11 @@ export class ViceGameEngine {
         if (v.isPolice) {
           this.threatLevel = Math.max(this.threatLevel, 1.0);
           this.threatDecayTimer = 11;
-          if (!v.policeDeployed) {
+          if (!v.policeDeployed && !v.broken) {
             this.deployOfficersFromPoliceCar(v);
           }
         }
+        this.damageVehicle(v, 1);
         hitAny = true;
       }
     }
@@ -2666,6 +2675,122 @@ export class ViceGameEngine {
         scaleRate: -1.6,
       });
     }
+  }
+
+  private spawnSmokePuff(x: number, y: number, z: number, colorHex: number, size = 1.6): void {
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.65 });
+    const m = new THREE.Mesh(this.particleGeo, mat);
+    m.position.set(x, y, z);
+    m.scale.setScalar(size);
+    this.scene.add(m);
+    const maxLife = 0.9 + Math.random() * 0.45;
+    this.particles.push({
+      mesh: m,
+      vx: (Math.random() - 0.5) * 1.4,
+      vy: 2.0 + Math.random() * 1.8,
+      vz: (Math.random() - 0.5) * 1.4,
+      life: maxLife,
+      maxLife,
+      scaleRate: size,
+      rise: true,
+    });
+  }
+
+  private getVehicleMaxHits(v: WorldVehicle): number {
+    return v.isPolice || v.vehicleId === 'sentinel' ? 6 : 5;
+  }
+
+  private damageVehicle(v: WorldVehicle, hits = 1): void {
+    if (v.broken) {
+      this.spawnBurst(v.x, v.y + 1.0, v.z, 0x3b3330, 5);
+      return;
+    }
+    const maxHits = this.getVehicleMaxHits(v);
+    v.hitCount = (v.hitCount ?? 0) + hits;
+    v.hull = Math.max(0, Math.round(v.maxHull * (1 - v.hitCount / maxHits)));
+
+    // Crisp metallic spark feedback on every hit
+    this.spawnBurst(v.x, v.y + 1.05, v.z, 0xffb703, 6);
+    if (v.hitCount >= 3) {
+      this.spawnSmokePuff(v.x, v.y + 1.25, v.z, 0x4b5563, 2.0);
+    }
+
+    if (v.hitCount >= maxHits) {
+      this.breakVehicle(v);
+    } else if (v === this.activeVehicle && maxHits - v.hitCount === 1) {
+      this.showToast('Car heavily damaged! 1 hit left', 'amber');
+    }
+  }
+
+  private breakVehicle(v: WorldVehicle): void {
+    if (v.broken) return;
+    v.broken = true;
+    v.hull = 0;
+    v.isTraffic = false;
+    v.speed = 0;
+    v.smokeTimer = 0.05;
+
+    if (v.policeLights) {
+      v.policeLights.redMat.emissiveIntensity = 0;
+      v.policeLights.blueMat.emissiveIntensity = 0;
+    }
+    if (v.isPolice && !v.policeDeployed) {
+      this.deployOfficersFromPoliceCar(v);
+    }
+
+    // Safely eject player if they were inside the car when it broke
+    if (this.activeVehicle === v) {
+      this.px = v.x + Math.cos(v.yaw) * 3.0;
+      this.pz = v.z - Math.sin(v.yaw) * 3.0;
+      this.py = Math.max(0, v.y);
+      this.pvx = 0;
+      this.pvy = 0;
+      this.pvz = 0;
+      const safe = this.pushOutOfBuildings(this.px, this.pz, 0.9, this.py);
+      this.px = safe.x;
+      this.pz = safe.z;
+      this.hero.group.visible = true;
+      this.activeVehicle = null;
+      this.showToast(`${v.handle.spec.name} broke! Press R for new ride`, 'coral');
+    } else {
+      this.showToast(`${v.handle.spec.name} broke down!`, 'amber');
+    }
+
+    // Dramatic wreck burst & shockwave
+    this.audio.playExplosion();
+    this.camShake = Math.max(this.camShake, 0.45);
+    this.spawnBurst(v.x, v.y + 1.2, v.z, 0xff6b4a, 18);
+    this.spawnBurst(v.x, v.y + 1.0, v.z, 0x262626, 12);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xff6b4a,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    });
+    const ringMesh = new THREE.Mesh(this.shockGeo, ringMat);
+    ringMesh.position.set(v.x, Math.max(0.35, v.y + 0.4), v.z);
+    this.scene.add(ringMesh);
+    this.shockwaves.push({ mesh: ringMesh, radius: 0.9, maxRadius: 7.5, life: 0.42, maxLife: 0.42 });
+
+    // Subtle wreck hop
+    v.knockVy = Math.max(v.knockVy ?? 0, 5.2);
+    v.knockSpin = (v.knockSpin ?? 0) + (Math.random() > 0.5 ? 1.4 : -1.4);
+    v.knockTimer = Math.max(v.knockTimer ?? 0, 0.95);
+
+    // Swap intact car meshes for the hollow rusted wrecked car shell matching reference
+    for (const child of v.handle.group.children) {
+      const isGroundShadow =
+        child instanceof THREE.Mesh &&
+        Math.abs(child.rotation.x + Math.PI / 2) < 0.05 &&
+        child.position.y < 0.08;
+      if (!isGroundShadow) {
+        child.visible = false;
+      }
+    }
+    const existingShell = v.handle.group.getObjectByName('brokenCarShell');
+    if (existingShell) v.handle.group.remove(existingShell);
+    const wreckShell = createBrokenCarModel(v.handle.spec.width, v.handle.spec.length);
+    v.handle.group.add(wreckShell);
   }
 
   // --- Collision Helpers ---
@@ -3265,6 +3390,7 @@ export class ViceGameEngine {
     this.nearVehicle = null;
     let bestVDist = 5.4;
     for (const v of this.vehicles) {
+      if (v.broken) continue;
       const dist = Math.hypot(v.x - this.px, v.z - this.pz);
       if (dist < bestVDist) {
         bestVDist = dist;
@@ -3592,9 +3718,28 @@ export class ViceGameEngine {
     const wanted = Math.floor(this.threatLevel);
     const flashRed = Math.sin(this.elapsed * 14) > 0;
     for (const v of this.vehicles) {
-      if (v.isPolice && v.policeLights) {
+      if (v.isPolice && v.policeLights && !v.broken) {
         v.policeLights.redMat.emissiveIntensity = flashRed ? 4.2 : 0.3;
         v.policeLights.blueMat.emissiveIntensity = flashRed ? 0.3 : 4.2;
+      }
+      // Rising engine smoke for heavily damaged (3+ hits) and broken cars
+      if (v.broken || (v.hitCount ?? 0) >= 3) {
+        v.smokeTimer = (v.smokeTimer ?? 0) - dt;
+        if (v.smokeTimer <= 0) {
+          v.smokeTimer = v.broken ? 0.18 : 0.36;
+          const hoodX = v.x + Math.sin(v.yaw) * 1.45;
+          const hoodZ = v.z + Math.cos(v.yaw) * 1.45;
+          this.spawnSmokePuff(
+            hoodX + (Math.random() - 0.5) * 0.4,
+            v.y + 1.05,
+            hoodZ + (Math.random() - 0.5) * 0.4,
+            v.broken ? 0x1f242b : 0x6b7280,
+            v.broken ? 2.8 : 1.7
+          );
+          if (v.broken && Math.random() < 0.38) {
+            this.spawnSmokePuff(hoodX, v.y + 1.0, hoodZ, 0xff6b2b, 1.35);
+          }
+        }
       }
       if (v === this.activeVehicle) continue;
 
@@ -3698,8 +3843,10 @@ export class ViceGameEngine {
       }
       v.handle.group.position.set(v.x, v.y, v.z);
       v.handle.group.rotation.y = v.yaw;
-      v.handle.group.rotation.x = THREE.MathUtils.lerp(v.handle.group.rotation.x, 0, Math.min(1, dt * 8));
-      v.handle.group.rotation.z = THREE.MathUtils.lerp(v.handle.group.rotation.z, 0, Math.min(1, dt * 8));
+      const targetPitch = v.broken ? 0.055 : (v.hitCount ?? 0) >= 3 ? 0.025 : 0;
+      const targetRoll = v.broken ? 0.085 : (v.hitCount ?? 0) >= 2 ? 0.025 : 0;
+      v.handle.group.rotation.x = THREE.MathUtils.lerp(v.handle.group.rotation.x, targetPitch, Math.min(1, dt * 8));
+      v.handle.group.rotation.z = THREE.MathUtils.lerp(v.handle.group.rotation.z, targetRoll, Math.min(1, dt * 8));
     }
   }
 
@@ -3737,11 +3884,13 @@ export class ViceGameEngine {
           const dy = this.py + 1.0 - (ch.y - 1.0);
           const dz = this.pz - ch.z;
           const len = Math.max(0.01, Math.hypot(dx, dy, dz));
-          const bolt = new THREE.Mesh(this.playerBoltGeo, this.enemyBoltMat);
-          bolt.position.set(ch.x, ch.y - 1.0, ch.z);
-          this.scene.add(bolt);
+          const bullet = createBulletModel();
+          bullet.scale.setScalar(1.05);
+          bullet.position.set(ch.x, ch.y - 1.0, ch.z);
+          bullet.lookAt(ch.x + dx, ch.y - 1.0 + dy, ch.z + dz);
+          this.scene.add(bullet);
           this.projectiles.push({
-            mesh: bolt,
+            mesh: bullet,
             x: ch.x,
             y: ch.y - 1.0,
             z: ch.z,
@@ -4065,14 +4214,14 @@ export class ViceGameEngine {
         const ty = this.py + 1.0 - shotY;
         const tz = this.pz - sz;
         const len = Math.max(0.01, Math.hypot(tx, ty, tz));
-        const bolt = new THREE.Mesh(this.playerBoltGeo, this.enemyBoltMat);
-        if (isBoss) bolt.scale.setScalar(1.9);
-        else if (isPolice) bolt.scale.setScalar(0.8);
-        bolt.position.set(sx, shotY, sz);
-        this.scene.add(bolt);
+        const bullet = createBulletModel();
+        bullet.scale.setScalar(isBoss ? 1.85 : isPolice ? 0.82 : 0.9);
+        bullet.position.set(sx, shotY, sz);
+        bullet.lookAt(sx + tx, shotY + ty, sz + tz);
+        this.scene.add(bullet);
         const spd = isBoss ? 32 : isPolice ? 36 : 28;
         this.projectiles.push({
-          mesh: bolt,
+          mesh: bullet,
           x: sx,
           y: shotY,
           z: sz,
@@ -4107,6 +4256,21 @@ export class ViceGameEngine {
         }
       }
 
+      if (!remove) {
+        for (const v of this.vehicles) {
+          if (v === this.activeVehicle) continue;
+          if (!p.fromPlayer && v.isPolice) continue;
+          if (Math.hypot(v.x - p.x, v.z - p.z) < 2.2 && p.y >= v.y && p.y <= v.y + 2.1) {
+            this.damageVehicle(v, 1);
+            if (v.isPolice && !v.policeDeployed && !v.broken) {
+              this.deployOfficersFromPoliceCar(v);
+            }
+            remove = true;
+            break;
+          }
+        }
+      }
+
       if (!remove && p.fromPlayer) {
         for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
           const en = this.enemies[ei];
@@ -4129,7 +4293,7 @@ export class ViceGameEngine {
           } else if (this.flyingHeli) {
             this.heli.hull = Math.max(80, this.heli.hull - p.damage * 0.7);
           } else if (this.activeVehicle) {
-            this.activeVehicle.hull = Math.max(20, this.activeVehicle.hull - p.damage);
+            this.damageVehicle(this.activeVehicle, 1);
           } else {
             this.health -= p.damage;
             if (this.health <= 0) {
@@ -4374,14 +4538,27 @@ export class ViceGameEngine {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
       pt.life -= dt;
-      pt.vy -= 18 * dt;
+      if (pt.rise) {
+        pt.vy += 1.6 * dt;
+        const progress = 1 - Math.max(0, pt.life / pt.maxLife);
+        pt.mesh.scale.setScalar(pt.scaleRate * (0.7 + progress * 1.15));
+        const mat = pt.mesh.material;
+        if (mat instanceof THREE.MeshBasicMaterial && mat.transparent) {
+          mat.opacity = Math.max(0, (1 - progress) * 0.65);
+        }
+      } else {
+        pt.vy -= 18 * dt;
+        const s = Math.max(0.01, pt.life / pt.maxLife);
+        pt.mesh.scale.setScalar(s);
+      }
       pt.mesh.position.x += pt.vx * dt;
       pt.mesh.position.y += pt.vy * dt;
       pt.mesh.position.z += pt.vz * dt;
-      const s = Math.max(0.01, pt.life / pt.maxLife);
-      pt.mesh.scale.setScalar(s);
       if (pt.life <= 0) {
         this.scene.remove(pt.mesh);
+        if (pt.rise && pt.mesh.material instanceof THREE.Material) {
+          pt.mesh.material.dispose();
+        }
         this.particles.splice(i, 1);
       }
     }
