@@ -1,0 +1,6 @@
+{
+  "name": "Vice Pulse",
+  "description": "Open-world coastal superhero action sandbox with super jump, air glide, repulsor blasts, shockwave pulse, and deep 3D vehicle customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
