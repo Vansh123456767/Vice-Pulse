@@ -21,7 +21,7 @@ import { GarageModal } from './components/GarageModal';
 import { MiniMap } from './components/MiniMap';
 import { ShopModal } from './components/ShopModal';
 import { ViceGameEngine } from './game/ViceGameEngine';
-import { HudSnapshot, SEASON_OPTIONS, STATE_OPTIONS } from './game/types';
+import { HudSnapshot, SEASON_OPTIONS, STATE_OPTIONS, WEAPONS } from './game/types';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -191,6 +191,72 @@ export default function App() {
       {/* LIVE GAMEPLAY HUD */}
       {hud?.phase === 'playing' && (
         <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3.5 md:p-4">
+          {/* Clean Roblox Rivals–style tactical crosshair (shown ONLY when holding a weapon on foot and alive) */}
+          {hud.weaponDrawn && !hud.inVehicle && !hud.isDead && (() => {
+            const activeSpec = WEAPONS.find((w) => w.id === hud.activeWeapon) || WEAPONS[0];
+            const isSniper = activeSpec.id === 'sniper';
+            return (
+              <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
+                <div className="relative flex items-center justify-center">
+                  {isSniper ? (
+                    <>
+                      <div
+                        className="absolute h-44 w-44 rounded-full border border-white/80"
+                        style={{ boxShadow: '0 0 0 1px rgba(0,0,0,0.6), inset 0 0 26px rgba(0,0,0,0.3)' }}
+                      />
+                      <div className="absolute h-44 w-px bg-white/55" />
+                      <div className="absolute h-px w-44 bg-white/55" />
+                      <div
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: activeSpec.color, boxShadow: '0 0 4px rgba(0,0,0,0.9)' }}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      {/* Center micro-dot */}
+                      <div
+                        className="h-1 w-1 rounded-full"
+                        style={{ backgroundColor: activeSpec.color, boxShadow: '0 0 0 1px rgba(0,0,0,0.75)' }}
+                      />
+                      {/* 4 crisp white tactical crosshair ticks with open gap */}
+                      <div
+                        className="absolute -top-3.5 h-2.5 w-[2px] bg-white"
+                        style={{ boxShadow: '0 0 0 1px rgba(0,0,0,0.72)' }}
+                      />
+                      <div
+                        className="absolute -bottom-3.5 h-2.5 w-[2px] bg-white"
+                        style={{ boxShadow: '0 0 0 1px rgba(0,0,0,0.72)' }}
+                      />
+                      <div
+                        className="absolute -left-3.5 h-[2px] w-2.5 bg-white"
+                        style={{ boxShadow: '0 0 0 1px rgba(0,0,0,0.72)' }}
+                      />
+                      <div
+                        className="absolute -right-3.5 h-[2px] w-2.5 bg-white"
+                        style={{ boxShadow: '0 0 0 1px rgba(0,0,0,0.72)' }}
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* 3-Second Death Overlay -> Wake Up in Jail */}
+          {hud.isDead && (
+            <div className="pointer-events-auto fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#2a0808]/68 backdrop-blur-[2px]">
+              <div className="font-display text-5xl font-black tracking-widest text-rose-400 drop-shadow-lg md:text-7xl">
+                YOU DIED
+              </div>
+              <div className="mt-3 text-base font-semibold text-white/90">
+                Waking up in Jail in{' '}
+                <span className="font-display tabular-nums text-amber-300">
+                  {Math.max(1, Math.ceil(hud.deathTimer))}s
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Top Row: Left MiniMap & Contract | Right Cash, Threat & Utility */}
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-start gap-3">
@@ -544,11 +610,11 @@ export default function App() {
                     </span>
                   </>
                 ) : (
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       onClick={() => engineRef.current?.toggleRunMode()}
                       aria-pressed={hud.isRunning}
-                      className={`flex items-center gap-2 whitespace-nowrap rounded-xl border px-5 py-2 text-sm font-bold shadow-lg transition-colors ${
+                      className={`flex items-center gap-2 whitespace-nowrap rounded-xl border px-4 py-2 text-sm font-bold shadow-lg transition-colors ${
                         hud.isRunning
                           ? 'border-emerald-300/80 bg-emerald-400/35 text-emerald-50'
                           : 'border-emerald-400/50 bg-emerald-400/15 text-white hover:bg-emerald-400/30'
@@ -558,16 +624,50 @@ export default function App() {
                     </button>
                     <button
                       onClick={() => engineRef.current?.triggerSuperPunch()}
-                      className="flex items-center gap-2 whitespace-nowrap rounded-xl border border-amber-400/50 bg-amber-400/20 px-6 py-2 text-sm font-bold text-white shadow-lg transition-colors hover:bg-amber-400/35"
+                      className="flex items-center gap-2 whitespace-nowrap rounded-xl border border-amber-400/50 bg-amber-400/20 px-4 py-2 text-sm font-bold text-white shadow-lg transition-colors hover:bg-amber-400/35"
                     >
                       Punch [X]
                     </button>
                     <button
                       onClick={() => engineRef.current?.triggerKick()}
-                      className="flex items-center gap-2 whitespace-nowrap rounded-xl border border-sky-400/50 bg-sky-400/20 px-6 py-2 text-sm font-bold text-white shadow-lg transition-colors hover:bg-sky-400/35"
+                      className="flex items-center gap-2 whitespace-nowrap rounded-xl border border-sky-400/50 bg-sky-400/20 px-4 py-2 text-sm font-bold text-white shadow-lg transition-colors hover:bg-sky-400/35"
                     >
                       Kick [K]
                     </button>
+                    <div className="mx-0.5 h-6 w-px bg-white/15" />
+                    <button
+                      onClick={() => engineRef.current?.toggleWeaponDrawn()}
+                      aria-pressed={hud.weaponDrawn}
+                      className={`flex items-center gap-2 whitespace-nowrap rounded-xl border px-4 py-2 text-sm font-bold shadow-lg transition-colors ${
+                        hud.weaponDrawn
+                          ? 'border-cyan-300/80 bg-cyan-400/30 text-white'
+                          : 'border-white/20 bg-white/10 text-slate-100 hover:bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: (WEAPONS.find((w) => w.id === hud.activeWeapon) || WEAPONS[0]).color }}
+                      />
+                      {hud.weaponDrawn
+                        ? `${(WEAPONS.find((w) => w.id === hud.activeWeapon) || WEAPONS[0]).name} [T]`
+                        : 'Weapon [T]'}
+                    </button>
+                    <button
+                      onClick={() => engineRef.current?.openShop()}
+                      className="whitespace-nowrap rounded-xl border border-amber-300/45 bg-amber-400/15 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-400/25"
+                      title="Weapons Tab (B)"
+                    >
+                      Weapons [B]
+                    </button>
+                    {hud.weaponDrawn && (
+                      <button
+                        onClick={() => engineRef.current?.cycleWeapon(1)}
+                        className="whitespace-nowrap rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-slate-100 hover:bg-white/20"
+                        title="Next Weapon (Q)"
+                      >
+                        Switch [Q]
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -668,7 +768,9 @@ export default function App() {
               <div className="flex justify-between"><span>Rotate Camera</span><span className="font-display text-white">Arrow Keys</span></div>
               <div className="flex justify-between"><span>Run / Nitro Boost</span><span className="font-display text-white">Shift</span></div>
               <div className="flex justify-between"><span>Jump</span><span className="font-display text-white">Space</span></div>
-              <div className="flex justify-between"><span>Punch / Kick</span><span className="font-display text-white">Click · X / K</span></div>
+              <div className="flex justify-between"><span>Punch / Kick</span><span className="font-display text-white">X / K</span></div>
+              <div className="flex justify-between"><span>Draw / Fire / Switch Weapon</span><span className="font-display text-white">T · Click/F · Q</span></div>
+              <div className="flex justify-between"><span>15-Weapon Armory</span><span className="font-display text-white">B</span></div>
               <div className="flex justify-between"><span>Enter / Exit Vehicle</span><span className="font-display text-white">E</span></div>
               <div className="flex justify-between"><span>Full Map & Fast Travel</span><span className="font-display text-white">M</span></div>
               <div className="flex justify-between"><span>Camera / Time / Season / HUD</span><span className="font-display text-white">C / V / L / H</span></div>

@@ -28,6 +28,7 @@ import {
   createPoliceOfficerModel,
   createSnowChildModel,
   createVehicleModel,
+  createWeaponModel,
 } from './models';
 import { CityTextures, createCityTextures } from './textures';
 import {
@@ -97,6 +98,8 @@ interface WorldVehicle {
   hitCount?: number;
   broken?: boolean;
   smokeTimer?: number;
+  detachableParts?: THREE.Mesh[];
+  detachedMeshes?: THREE.Object3D[];
 }
 
 interface CivilianActor {
@@ -240,6 +243,7 @@ interface Projectile {
   life: number;
   damage: number;
   explosiveRadius?: number;
+  gravity?: boolean;
 }
 
 interface Particle {
@@ -251,6 +255,12 @@ interface Particle {
   maxLife: number;
   scaleRate: number;
   rise?: boolean;
+  isDebris?: boolean;
+  rx?: number;
+  ry?: number;
+  rz?: number;
+  floorY?: number;
+  ownsGeo?: boolean;
 }
 
 interface ShockwaveRing {
@@ -375,6 +385,13 @@ export class ViceGameEngine {
   private landPoseTimer = 0;
   private landPoseDuration = 0.68;
   private muzzleTimer = 0;
+  private weaponDrawn = false;
+  private weaponMeshRight: THREE.Group | null = null;
+  private weaponMeshLeft: THREE.Group | null = null;
+  private weaponRecoil = 0;
+  private shopOrbitAngle = 0;
+  private isDead = false;
+  private deathTimer = 0;
   private health = 100;
   private maxHealth = 100;
   private energy = 100;
@@ -1343,10 +1360,10 @@ export class ViceGameEngine {
     this.camPitch = 0.14;
     const rightX = Math.cos(this.camYaw);
     const rightZ = -Math.sin(this.camYaw);
-    const dist = 3.45;
+    const dist = 3.05;
     this.camera.position.set(
       this.px + rightX * 0.24 + Math.sin(this.camYaw) * dist * Math.cos(this.camPitch),
-      Math.max(0.85, this.py + 1.3 + 0.18 + Math.sin(this.camPitch) * dist * 0.85),
+      Math.max(0.95, this.py + 1.48 + 0.52 + Math.sin(this.camPitch) * dist * 0.85),
       this.pz + rightZ * 0.24 + Math.cos(this.camYaw) * dist * Math.cos(this.camPitch)
     );
     this.camera.fov = 58;
@@ -1433,6 +1450,14 @@ export class ViceGameEngine {
       this.activeVehicle.hull = this.activeVehicle.maxHull;
       this.activeVehicle.hitCount = 0;
       this.activeVehicle.broken = false;
+      this.activeVehicle.smokeTimer = 0;
+      if (this.activeVehicle.detachedMeshes) {
+        for (const m of this.activeVehicle.detachedMeshes) {
+          m.visible = true;
+        }
+        this.activeVehicle.detachedMeshes = [];
+      }
+      this.activeVehicle.detachableParts = undefined;
       this.nitro = 100;
       this.showToast('Vehicle repaired & turbo recharged', 'cyan');
       this.audio.playCustomize();
@@ -1537,6 +1562,12 @@ export class ViceGameEngine {
     if (this.phase === 'title') return;
     this.phase = 'shop';
     this.keys.clear();
+    this.hero.group.visible = true;
+    if (!this.activeVehicle && !this.drivingTank && !this.flyingHeli) {
+      this.weaponDrawn = true;
+      this.syncHeldWeapon();
+    }
+    this.shopOrbitAngle = this.pyaw - 0.52;
     this.emitHud();
   }
 
@@ -1591,6 +1622,94 @@ export class ViceGameEngine {
     }
   }
 
+  private syncHeldWeapon(): void {
+    if (this.weaponMeshRight && this.weaponMeshRight.parent) {
+      this.weaponMeshRight.parent.remove(this.weaponMeshRight);
+    }
+    this.weaponMeshRight = null;
+    if (this.weaponMeshLeft && this.weaponMeshLeft.parent) {
+      this.weaponMeshLeft.parent.remove(this.weaponMeshLeft);
+    }
+    this.weaponMeshLeft = null;
+
+    if (!this.weaponDrawn) {
+      this.hero.muzzleFlash.position.set(-0.06, -0.64, 0.14);
+      return;
+    }
+    const id = this.saveData.activeWeapon;
+    const compact = id === 'pistol' || id === 'dualpistol' || id === 'repulsor' || id === 'smg';
+    const heavy = id === 'minigun' || id === 'rocket';
+    const modelScale = id === 'pistol' || id === 'dualpistol' ? 1.0 : compact ? 1.32 : heavy ? 1.18 : 1.22;
+
+    const rightModel = createWeaponModel(id);
+    rightModel.scale.multiplyScalar(modelScale);
+    rightModel.position.set(-0.06, -0.605, 0.055);
+    rightModel.rotation.x = Math.PI / 2;
+    this.hero.rightArm.add(rightModel);
+    this.weaponMeshRight = rightModel;
+
+    const muzzleReachMap: Record<WeaponId, number> = {
+      repulsor: 0.38,
+      pistol: 0.44,
+      dualpistol: 0.44,
+      smg: 0.57,
+      shotgun: 0.86,
+      autoshotgun: 0.76,
+      carbine: 0.90,
+      akrifle: 0.90,
+      beam: 0.80,
+      sniper: 1.23,
+      flamer: 0.83,
+      plasma: 0.72,
+      grenadelauncher: 0.66,
+      minigun: 0.98,
+      rocket: 1.06,
+    };
+    this.hero.muzzleFlash.position.set(-0.06, -0.605 - muzzleReachMap[id], 0.11);
+
+    if (id === 'dualpistol') {
+      const leftModel = createWeaponModel(id);
+      leftModel.position.set(0.06, -0.605, 0.055);
+      leftModel.rotation.x = Math.PI / 2;
+      this.hero.leftArm.add(leftModel);
+      this.weaponMeshLeft = leftModel;
+    }
+  }
+
+  toggleWeaponDrawn(): void {
+    if (this.activeVehicle || this.drivingTank || this.flyingHeli) return;
+    this.audio.unlock();
+    this.weaponDrawn = !this.weaponDrawn;
+    if (this.weaponDrawn) {
+      // Gently level pitch into the heroic eye-line street view when pulling out a weapon
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch, -0.08, 0.14);
+    }
+    this.syncHeldWeapon();
+    const spec = WEAPONS.find((w) => w.id === this.saveData.activeWeapon) || WEAPONS[0];
+    this.audio.playCustomize();
+    this.showToast(
+      this.weaponDrawn ? `Equipped ${spec.name} · Click/F Fire · T Holster` : 'Weapon holstered',
+      this.weaponDrawn ? 'cyan' : 'emerald'
+    );
+    this.emitHud();
+  }
+
+  cycleWeapon(dir: 1 | -1 = 1): void {
+    if (this.activeVehicle || this.drivingTank || this.flyingHeli) return;
+    this.audio.unlock();
+    const owned = WEAPONS.filter((w) => this.saveData.ownedWeapons.includes(w.id));
+    if (owned.length === 0) return;
+    const idx = Math.max(0, owned.findIndex((w) => w.id === this.saveData.activeWeapon));
+    const next = owned[(idx + dir + owned.length) % owned.length];
+    this.saveData.activeWeapon = next.id;
+    this.weaponDrawn = true;
+    this.syncHeldWeapon();
+    this.saveProgress();
+    this.audio.playCustomize();
+    this.showToast(`${next.name} (${next.category.toUpperCase()})`, 'cyan');
+    this.emitHud();
+  }
+
   buyOrSelectWeapon(id: WeaponId): void {
     this.audio.unlock();
     const spec = WEAPONS.find((w) => w.id === id);
@@ -1608,6 +1727,8 @@ export class ViceGameEngine {
       this.audio.playCustomize();
     }
     this.saveData.activeWeapon = id;
+    this.weaponDrawn = true;
+    this.syncHeldWeapon();
     this.saveProgress();
     this.emitHud();
   }
@@ -1860,7 +1981,7 @@ export class ViceGameEngine {
       else if (this.phase === 'paused') this.setPaused(false);
       return;
     }
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.isDead) return;
     if (code === 'KeyX') this.performSuperPunch();
     else if (code === 'KeyK') this.performKick();
     else if (code === 'KeyN') this.cycleRadio();
@@ -1885,7 +2006,29 @@ export class ViceGameEngine {
         if (this.drivingTank) this.fireTankShell();
         else if (this.flyingHeli) this.fireHeliRocket();
         else if (this.activeVehicle) this.fireVehicleBlaster(this.activeVehicle);
+        else if (this.weaponDrawn) this.fireRepulsorBlast();
         else this.performSuperPunch();
+      } else if (code === 'KeyT') {
+        this.toggleWeaponDrawn();
+      } else if (code === 'KeyQ' && !this.flyingHeli) {
+        this.cycleWeapon(1);
+      } else if (/^Digit[0-9]$/.test(code)) {
+        const d = Number(code.replace('Digit', ''));
+        const idx = d === 0 ? 9 : d - 1;
+        const spec = WEAPONS[idx];
+        if (spec) {
+          if (this.saveData.ownedWeapons.includes(spec.id)) {
+            this.saveData.activeWeapon = spec.id;
+            this.weaponDrawn = true;
+            this.syncHeldWeapon();
+            this.saveProgress();
+            this.audio.playCustomize();
+            this.showToast(`Equipped ${spec.name}`, 'cyan');
+            this.emitHud();
+          } else {
+            this.showToast(`${spec.name} locked · Shop [B] ($${spec.price.toLocaleString()})`, 'amber');
+          }
+        }
       } else if (code === 'KeyJ') {
         this.triggerHorn();
       } else if (code === 'KeyR') {
@@ -1929,20 +2072,28 @@ export class ViceGameEngine {
       this.garageOrbitAngle -= dx * 0.008;
       return;
     }
+    if (this.phase === 'shop') {
+      this.shopOrbitAngle -= dx * 0.008;
+      return;
+    }
     if (this.phase === 'playing') {
-      this.camYaw -= dx * 0.0055;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -0.06, 0.78);
+      const minPitch = this.weaponDrawn && !this.activeVehicle ? -0.52 : -0.06;
+      const maxPitch = this.weaponDrawn && !this.activeVehicle ? 0.78 : 0.78;
+      const sens = this.weaponDrawn && this.saveData.activeWeapon === 'sniper' ? 0.0028 : 0.0052;
+      this.camYaw -= dx * sens;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * (sens * 0.9), minPitch, maxPitch);
     }
   };
 
   private onPointerUp = (e: PointerEvent): void => {
     if (!this.isPointerDragging) return;
     this.isPointerDragging = false;
-    // Quick click on canvas triggers Punch on foot (or vehicle weapon when driving)
-    if (e.button === 0 && this.phase === 'playing' && this.pointerMovedDist < 8) {
+    // Quick click on canvas fires drawn weapon (or punches if unarmed)
+    if (e.button === 0 && this.phase === 'playing' && !this.isDead && this.pointerMovedDist < 8) {
       if (this.drivingTank) this.fireTankShell();
       else if (this.flyingHeli) this.fireHeliRocket();
       else if (this.activeVehicle) this.fireVehicleBlaster(this.activeVehicle);
+      else if (this.weaponDrawn) this.fireRepulsorBlast();
       else this.performSuperPunch();
     }
   };
@@ -2406,29 +2557,46 @@ export class ViceGameEngine {
     this.repulsorCooldown = weapon.cooldown;
     this.energy = Math.max(0, this.energy - weapon.energyCost);
     this.blastAnimTimer = 0.22;
-    this.muzzleTimer = 0.08;
-    this.audio.playRepulsor();
+    this.muzzleTimer = 0.085;
+    this.weaponRecoil = Math.min(1, this.weaponRecoil + (weapon.fireStyle === 'spread' || weapon.fireStyle === 'explosive' ? 0.95 : 0.45));
+    if (weapon.fireStyle === 'explosive' || weapon.fireStyle === 'grenade') {
+      this.audio.playExplosion();
+    } else {
+      this.audio.playRepulsor();
+    }
 
     this.camera.getWorldDirection(_v1).normalize();
-    let dirX = _v1.x;
-    let dirY = _v1.y;
-    let dirZ = _v1.z;
+    // Screen-right / anatomical right hand offset when hero faces (sin(pyaw), cos(pyaw))
+    const rightX = -Math.cos(this.pyaw);
+    const rightZ = Math.sin(this.pyaw);
+    const originX = this.px + Math.sin(this.pyaw) * 1.15 + rightX * 0.36;
+    const originY = this.py + 1.44;
+    const originZ = this.pz + Math.cos(this.pyaw) * 1.15 + rightZ * 0.36;
 
-    const originX = this.px + Math.sin(this.pyaw) * 0.7;
-    const originY = this.py + 1.45;
-    const originZ = this.pz + Math.cos(this.pyaw) * 0.7;
+    // Converge shot straight from gun muzzle toward the exact 3D point down the center reticle!
+    const aimTargetX = this.camera.position.x + _v1.x * 50;
+    const aimTargetY = this.camera.position.y + _v1.y * 50;
+    const aimTargetZ = this.camera.position.z + _v1.z * 50;
+    const cDx = aimTargetX - originX;
+    const cDy = aimTargetY - originY;
+    const cDz = aimTargetZ - originZ;
+    const cLen = Math.max(0.001, Math.hypot(cDx, cDy, cDz));
+    let dirX = cDx / cLen;
+    let dirY = cDy / cLen;
+    let dirZ = cDz / cLen;
 
-    // Smart aim-assist lock onto nearby enemy in front arc
+    // Gentle aim-assist snap when an enemy is right near the center crosshair
     let bestScore = Infinity;
     let targetEnemy: EnemyActor | null = null;
+    const maxLockDist = weapon.id === 'sniper' ? 115 : 68;
     for (const en of this.enemies) {
       const dx = en.x - originX;
       const dy = en.y + 1.1 - originY;
       const dz = en.z - originZ;
       const dist = Math.hypot(dx, dy, dz);
-      if (dist < 68) {
-        const dot = (dx * dirX + dz * dirZ) / Math.max(0.001, Math.hypot(dx, dz));
-        if (dot > 0.5 && dist < bestScore) {
+      if (dist < maxLockDist) {
+        const dot = (dx * dirX + dy * dirY + dz * dirZ) / Math.max(0.001, dist);
+        if (dot > 0.92 && dist < bestScore) {
           bestScore = dist;
           targetEnemy = en;
         }
@@ -2442,7 +2610,6 @@ export class ViceGameEngine {
       dirX = tx / len;
       dirY = ty / len;
       dirZ = tz / len;
-      this.pyaw = Math.atan2(dirX, dirZ);
     }
 
     // Scare nearby civilians
@@ -2450,38 +2617,57 @@ export class ViceGameEngine {
       if (Math.hypot(civ.x - this.px, civ.z - this.pz) < 20) civ.fleeTimer = 5;
     }
 
-    if (weapon.id === 'beam') {
-      // Instant precision Arc Beam laser tracer!
-      const endX = targetEnemy ? targetEnemy.x : originX + dirX * 55;
-      const endY = targetEnemy ? targetEnemy.y + 1.1 : originY + dirY * 55;
-      const endZ = targetEnemy ? targetEnemy.z : originZ + dirZ * 55;
+    const dmgBonus = 1 + this.saveData.heroSkills.damage * 0.14;
+    const dmg = Math.round(weapon.damage * dmgBonus);
+    const colHex = new THREE.Color(weapon.color).getHex();
+
+    if (weapon.fireStyle === 'beam') {
+      const range = weapon.id === 'sniper' ? 115 : 60;
+      const endX = targetEnemy ? targetEnemy.x : originX + dirX * range;
+      const endY = targetEnemy ? targetEnemy.y + 1.1 : originY + dirY * range;
+      const endZ = targetEnemy ? targetEnemy.z : originZ + dirZ * range;
       const lineGeo = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(originX, originY, originZ),
         new THREE.Vector3(endX, endY, endZ),
       ]);
-      const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 1 }));
+      const line = new THREE.Line(
+        lineGeo,
+        new THREE.LineBasicMaterial({ color: colHex, transparent: true, opacity: 1 })
+      );
       this.scene.add(line);
-      this.beams.push({ line, life: 0.16, maxLife: 0.16 });
+      this.beams.push({ line, life: weapon.id === 'sniper' ? 0.28 : 0.16, maxLife: weapon.id === 'sniper' ? 0.28 : 0.16 });
       if (targetEnemy) {
         const ei = this.enemies.indexOf(targetEnemy);
-        if (ei >= 0) this.damageEnemy(ei, weapon.damage);
+        if (ei >= 0) this.damageEnemy(ei, dmg);
       } else {
-        this.spawnBurst(endX, endY, endZ, 0x34d399, 6);
+        this.spawnBurst(endX, endY, endZ, colHex, weapon.id === 'sniper' ? 10 : 6);
       }
-      this.camShake = 0.1;
+      this.camShake = weapon.id === 'sniper' ? 0.22 : 0.1;
       return;
     }
 
-    const boltMat = new THREE.MeshBasicMaterial({ color: weapon.color });
-    if (weapon.id === 'shotgun') {
-      // 5-pellet wide spread!
-      const baseYaw = Math.atan2(dirX, dirZ);
-      for (let s = -2; s <= 2; s++) {
-        const ang = baseYaw + s * 0.095;
-        const speed = 64;
-        const mesh = new THREE.Mesh(this.playerBoltGeo, boltMat);
-        mesh.scale.setScalar(0.85);
-        mesh.position.set(originX, originY, originZ);
+    const baseYaw = Math.atan2(dirX, dirZ);
+    const pellets = weapon.pellets ?? 1;
+    const spread = weapon.spread ?? 0;
+    const speed = weapon.speed ?? 82;
+
+    if (weapon.fireStyle === 'spread' || weapon.fireStyle === 'burst') {
+      const boltMat = new THREE.MeshBasicMaterial({ color: weapon.color });
+      for (let i = 0; i < pellets; i++) {
+        const offset = pellets === 1 ? 0 : (i - (pellets - 1) / 2) * spread;
+        const ang = baseYaw + offset + (Math.random() - 0.5) * 0.015;
+        const isBullet = weapon.fireStyle === 'burst';
+        const mesh: THREE.Object3D = isBullet
+          ? createBulletModel()
+          : new THREE.Mesh(this.playerBoltGeo, boltMat);
+        if (isBullet) {
+          mesh.scale.setScalar(0.75);
+          mesh.position.set(originX, originY, originZ);
+          mesh.lookAt(originX + Math.sin(ang), originY + dirY, originZ + Math.cos(ang));
+        } else {
+          mesh.scale.setScalar(0.85);
+          mesh.position.set(originX, originY, originZ);
+        }
         this.scene.add(mesh);
         this.projectiles.push({
           mesh,
@@ -2492,37 +2678,86 @@ export class ViceGameEngine {
           vy: dirY * speed,
           vz: Math.cos(ang) * speed,
           fromPlayer: true,
-          life: 0.45,
-          damage: weapon.damage,
+          life: isBullet ? 1.15 : 0.45,
+          damage: dmg,
         });
       }
-      this.camShake = 0.2;
+      this.camShake = weapon.fireStyle === 'spread' ? 0.22 : 0.08;
       return;
     }
 
-    const isPlasma = weapon.id === 'plasma';
-    const isRocket = weapon.id === 'rocket';
-    const isMinigun = weapon.id === 'minigun';
-    const mesh = new THREE.Mesh(this.playerBoltGeo, isPlasma || isRocket || isMinigun ? boltMat : this.playerBoltMat);
-    if (isPlasma || isRocket) mesh.scale.setScalar(2.1);
-    else if (isMinigun) mesh.scale.setScalar(0.75);
+    if (weapon.fireStyle === 'bullet') {
+      for (let i = 0; i < pellets; i++) {
+        const sideShift = pellets === 2 ? (i === 0 ? -0.34 : 0.34) : 0;
+        const sx = originX + rightX * sideShift;
+        const sz = originZ + rightZ * sideShift;
+        const ang = baseYaw + (Math.random() - 0.5) * spread;
+        const bullet = createBulletModel();
+        bullet.scale.setScalar(weapon.id === 'akrifle' ? 0.92 : weapon.id === 'minigun' ? 0.8 : 0.78);
+        bullet.position.set(sx, originY, sz);
+        bullet.lookAt(sx + Math.sin(ang), originY + dirY, sz + Math.cos(ang));
+        this.scene.add(bullet);
+        this.projectiles.push({
+          mesh: bullet,
+          x: sx,
+          y: originY,
+          z: sz,
+          vx: Math.sin(ang) * speed,
+          vy: dirY * speed,
+          vz: Math.cos(ang) * speed,
+          fromPlayer: true,
+          life: 1.25,
+          damage: dmg,
+        });
+      }
+      this.camShake = weapon.id === 'minigun' ? 0.05 : weapon.id === 'akrifle' ? 0.09 : 0.06;
+      return;
+    }
+
+    if (weapon.fireStyle === 'flame') {
+      const mat = new THREE.MeshBasicMaterial({ color: weapon.color, transparent: true, opacity: 0.9 });
+      const mesh = new THREE.Mesh(this.playerBoltGeo, mat);
+      mesh.scale.setScalar(1.8);
+      mesh.position.set(originX, originY, originZ);
+      this.scene.add(mesh);
+      const ang = baseYaw + (Math.random() - 0.5) * 0.14;
+      this.projectiles.push({
+        mesh,
+        x: originX,
+        y: originY,
+        z: originZ,
+        vx: Math.sin(ang) * speed,
+        vy: dirY * speed + (Math.random() - 0.5) * 2.5,
+        vz: Math.cos(ang) * speed,
+        fromPlayer: true,
+        life: 0.42,
+        damage: dmg,
+      });
+      return;
+    }
+
+    // Energy, Explosive (Nova Cannon / RPG), or Arcing Grenade Launcher
+    const boltMat = new THREE.MeshBasicMaterial({ color: weapon.color });
+    const isExplosive = weapon.fireStyle === 'explosive' || weapon.fireStyle === 'grenade';
+    const mesh = new THREE.Mesh(this.playerBoltGeo, isExplosive ? boltMat : this.playerBoltMat);
+    mesh.scale.setScalar(isExplosive ? (weapon.id === 'grenadelauncher' ? 1.55 : 2.1) : 1.0);
     mesh.position.set(originX, originY, originZ);
     this.scene.add(mesh);
-    const speed = isRocket ? 58 : isPlasma ? 42 : isMinigun ? 90 : 78;
-    const dmgBonus = 1 + this.saveData.heroSkills.damage * 0.14;
     this.projectiles.push({
       mesh,
       x: originX,
       y: originY,
       z: originZ,
       vx: dirX * speed,
-      vy: dirY * speed,
+      vy: weapon.fireStyle === 'grenade' ? dirY * speed + 9.5 : dirY * speed,
       vz: dirZ * speed,
       fromPlayer: true,
-      life: isRocket ? 2.4 : isPlasma ? 1.8 : 1.15,
-      damage: Math.round(weapon.damage * dmgBonus),
-      explosiveRadius: isRocket ? 13 : isPlasma ? 10.5 : undefined,
+      life: weapon.id === 'rocket' ? 2.4 : weapon.id === 'grenadelauncher' ? 2.1 : 1.4,
+      damage: dmg,
+      explosiveRadius: weapon.explosiveRadius,
+      gravity: weapon.fireStyle === 'grenade',
     });
+    this.camShake = isExplosive ? 0.28 : 0.06;
   }
 
   private activateShockwavePulse(): void {
@@ -2700,6 +2935,138 @@ export class ViceGameEngine {
     return v.isPolice || v.vehicleId === 'sentinel' ? 6 : 5;
   }
 
+  private collectDetachableParts(v: WorldVehicle): THREE.Mesh[] {
+    if (v.detachableParts) return v.detachableParts;
+    const wheelSet = new Set<THREE.Object3D>(v.handle.wheels);
+    const trim: THREE.Mesh[] = [];
+    const wheels: THREE.Mesh[] = [];
+    const box = new THREE.Box3();
+    const size = new THREE.Vector3();
+    const worldScale = new THREE.Vector3();
+
+    v.handle.group.updateMatrixWorld(true);
+    v.handle.group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+      if (obj.name === 'brokenCarShell') return;
+      // Skip ground drop shadow plane
+      if (Math.abs(obj.rotation.x + Math.PI / 2) < 0.05 && obj.position.y < 0.08 && obj.parent === v.handle.group) {
+        return;
+      }
+      // Skip nitro flames or invisible helper meshes
+      if (v.handle.nitroFlames.includes(obj)) return;
+      obj.geometry.computeBoundingBox();
+      if (!obj.geometry.boundingBox) return;
+      box.copy(obj.geometry.boundingBox);
+      box.getSize(size);
+      obj.getWorldScale(worldScale);
+      const sx = size.x * Math.abs(worldScale.x);
+      const sy = size.y * Math.abs(worldScale.y);
+      const sz = size.z * Math.abs(worldScale.z);
+      const vol = sx * sy * sz;
+      // Exclude core main chassis/cabin hull so car stays intact until final break
+      if (vol > 0.72) return;
+      if (wheelSet.has(obj)) {
+        wheels.push(obj);
+      } else if (vol > 0.002) {
+        trim.push(obj);
+      }
+    });
+
+    // Prefer detaching body trim, bumpers, spoilers & lights first, then wheels later
+    const shuffle = (arr: THREE.Mesh[]) => {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+    };
+    shuffle(trim);
+    shuffle(wheels);
+    v.detachableParts = [...trim, ...wheels];
+    return v.detachableParts;
+  }
+
+  private detachCarParts(v: WorldVehicle, count: number): void {
+    const pool = this.collectDetachableParts(v);
+    if (!v.detachedMeshes) v.detachedMeshes = [];
+    v.handle.group.updateMatrixWorld(true);
+
+    const wPos = new THREE.Vector3();
+    const wQuat = new THREE.Quaternion();
+    const wScale = new THREE.Vector3();
+    const debrisColors = [0x3b3f47, 0x826345, 0x9e8b6f, 0x26292e, 0xaab0bd];
+
+    for (let i = 0; i < count; i++) {
+      let mesh: THREE.Mesh | null = null;
+      while (pool.length > 0) {
+        const candidate = pool.shift()!;
+        if (candidate.visible) {
+          mesh = candidate;
+          break;
+        }
+      }
+
+      let piece: THREE.Mesh;
+      let ownsGeo = false;
+      if (mesh) {
+        mesh.getWorldPosition(wPos);
+        mesh.getWorldQuaternion(wQuat);
+        mesh.getWorldScale(wScale);
+        mesh.visible = false;
+        v.detachedMeshes.push(mesh);
+
+        const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const clonedMat = srcMat.clone();
+        piece = new THREE.Mesh(mesh.geometry, clonedMat);
+        piece.position.copy(wPos);
+        piece.quaternion.copy(wQuat);
+        piece.scale.copy(wScale);
+      } else {
+        // Fallback bent car panel slab so the exact broken part count always flies off
+        const geo = new THREE.BoxGeometry(
+          0.32 + Math.random() * 0.34,
+          0.08 + Math.random() * 0.08,
+          0.22 + Math.random() * 0.24
+        );
+        const col = debrisColors[Math.floor(Math.random() * debrisColors.length)];
+        const mat = new THREE.MeshStandardMaterial({
+          color: col,
+          roughness: 0.78,
+          metalness: 0.22,
+          flatShading: true,
+        });
+        piece = new THREE.Mesh(geo, mat);
+        piece.position.set(
+          v.x + (Math.random() - 0.5) * 1.4,
+          v.y + 0.85 + Math.random() * 0.55,
+          v.z + (Math.random() - 0.5) * 2.2
+        );
+        ownsGeo = true;
+      }
+
+      piece.castShadow = true;
+      this.scene.add(piece);
+
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 4.5 + Math.random() * 6.5;
+      const maxLife = 2.6 + Math.random() * 1.1;
+      this.particles.push({
+        mesh: piece,
+        vx: Math.cos(ang) * spd,
+        vy: 5.5 + Math.random() * 5.0,
+        vz: Math.sin(ang) * spd,
+        life: maxLife,
+        maxLife,
+        scaleRate: 1,
+        isDebris: true,
+        rx: (Math.random() - 0.5) * 11,
+        ry: (Math.random() - 0.5) * 11,
+        rz: (Math.random() - 0.5) * 11,
+        floorY: this.getGroundHeightAt(piece.position.x, piece.position.z, piece.position.y) + 0.1,
+        ownsGeo,
+      });
+    }
+  }
+
   private damageVehicle(v: WorldVehicle, hits = 1): void {
     if (v.broken) {
       this.spawnBurst(v.x, v.y + 1.0, v.z, 0x3b3330, 5);
@@ -2711,8 +3078,32 @@ export class ViceGameEngine {
 
     // Crisp metallic spark feedback on every hit
     this.spawnBurst(v.x, v.y + 1.05, v.z, 0xffb703, 6);
-    if (v.hitCount >= 3) {
-      this.spawnSmokePuff(v.x, v.y + 1.25, v.z, 0x4b5563, 2.0);
+
+    const hoodX = v.x + Math.sin(v.yaw) * 1.45;
+    const hoodZ = v.z + Math.cos(v.yaw) * 1.45;
+
+    // Exact hit progression:
+    // Hit 1 -> smoky immediately
+    // Hit 2 -> 1 part breaks off + smoke
+    // Hit 3 -> 2 parts break off + heavier smoke
+    // Hit 4 -> 4 parts break off + thick dark smoke & sparks
+    // Hit 5 (regular) / Hit 6 (police & SUV) -> full hollow rusted wreck shell
+    if (v.hitCount >= 1) {
+      v.smokeTimer = Math.min(v.smokeTimer ?? 0, 0.08);
+      const puffColor =
+        v.hitCount >= 4 ? 0x374151 : v.hitCount === 3 ? 0x5b6370 : v.hitCount === 2 ? 0x7b8491 : 0x9ca3af;
+      this.spawnSmokePuff(hoodX, v.y + 1.15, hoodZ, puffColor, 1.35 + v.hitCount * 0.25);
+    }
+
+    if (v.hitCount === 2) {
+      this.detachCarParts(v, 1);
+    } else if (v.hitCount === 3) {
+      this.detachCarParts(v, 2);
+      this.spawnSmokePuff(hoodX, v.y + 1.3, hoodZ, 0x4b5563, 2.0);
+    } else if (v.hitCount === 4) {
+      this.detachCarParts(v, 4);
+      this.spawnSmokePuff(hoodX, v.y + 1.35, hoodZ, 0x374151, 2.35);
+      this.spawnBurst(hoodX, v.y + 1.05, hoodZ, 0xff6b2b, 8);
     }
 
     if (v.hitCount >= maxHits) {
@@ -3119,7 +3510,35 @@ export class ViceGameEngine {
 
     if (this.phase === 'playing') {
       this.updateTimers(dt);
-      if (this.drivingTank) {
+      if (this.isDead) {
+        this.deathTimer -= dt;
+        // Lay the hero flat on the ground during the 3-second death countdown
+        this.hero.group.position.set(this.px, this.py + 0.16, this.pz);
+        this.hero.bodyGroup.rotation.x = THREE.MathUtils.lerp(this.hero.bodyGroup.rotation.x, -Math.PI * 0.48, Math.min(1, dt * 9));
+        this.hero.bodyGroup.position.y = THREE.MathUtils.lerp(this.hero.bodyGroup.position.y, 0.25, Math.min(1, dt * 9));
+        if (this.deathTimer <= 0) {
+          this.isDead = false;
+          this.deathTimer = 0;
+          this.health = this.maxHealth;
+          this.energy = this.maxEnergy;
+          this.threatLevel = 0;
+          this.threatDecayTimer = 0;
+          this.invulnTimer = 1.5;
+          this.px = this.city.jailCenter.x;
+          this.pz = this.city.jailCenter.z;
+          this.py = 0.2;
+          this.pvx = 0;
+          this.pvy = 0;
+          this.pvz = 0;
+          this.pyaw = 0; // Face out through the open jail doorway (+Z)
+          this.camYaw = Math.PI;
+          this.hero.group.visible = true;
+          this.hero.bodyGroup.rotation.set(0, 0, 0);
+          this.hero.bodyGroup.position.set(0, 0, 0);
+          this.showToast('Woke up in Jail', 'amber');
+          this.emitHud();
+        }
+      } else if (this.drivingTank) {
         this.updateTank(dt);
       } else if (this.flyingHeli) {
         this.updateFlyableHeli(dt);
@@ -3161,6 +3580,10 @@ export class ViceGameEngine {
     } else if (this.phase === 'garage') {
       this.garageOrbitAngle += dt * 0.22;
       this.updateGarageCamera(dt);
+      this.audio.updateContinuous(false, 0, false, false);
+      this.audio.updateSiren(0, this.elapsed, false);
+    } else if (this.phase === 'shop') {
+      this.updateShopCamera(dt);
       this.audio.updateContinuous(false, 0, false, false);
       this.audio.updateSiren(0, this.elapsed, false);
     } else if (this.phase === 'title') {
@@ -3281,7 +3704,18 @@ export class ViceGameEngine {
     this.pvx = THREE.MathUtils.lerp(this.pvx, mx * targetSpeed, Math.min(1, dt * accel));
     this.pvz = THREE.MathUtils.lerp(this.pvz, mz * targetSpeed, Math.min(1, dt * accel));
 
-    if (mLen > 0.1) {
+    if (this.weaponDrawn) {
+      // Classic Rope Hero Vice Town aiming: hero faces camera direction so strafing feels crisp
+      const aimYaw = this.camYaw + Math.PI;
+      let deltaYaw = aimYaw - this.pyaw;
+      while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+      while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+      this.pyaw += deltaYaw * Math.min(1, dt * 16);
+      // Allow holding F for smooth automatic fire on SMGs / Minigun / Flamer / Rifles
+      if (this.keys.has('KeyF')) {
+        this.fireRepulsorBlast();
+      }
+    } else if (mLen > 0.1) {
       const targetYaw = Math.atan2(mx, mz);
       let deltaYaw = targetYaw - this.pyaw;
       while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
@@ -3443,9 +3877,9 @@ export class ViceGameEngine {
         this.hero.rightLeg.rotation.x = THREE.MathUtils.lerp(this.hero.rightLeg.rotation.x, 0.55, Math.min(1, dt * 10));
         this.hero.rightLeg.rotation.z = THREE.MathUtils.lerp(this.hero.rightLeg.rotation.z, 0.16, Math.min(1, dt * 10));
         this.hero.rightArm.rotation.x = THREE.MathUtils.lerp(this.hero.rightArm.rotation.x, -0.82, Math.min(1, dt * 10));
-        this.hero.rightArm.rotation.z = THREE.MathUtils.lerp(this.hero.rightArm.rotation.z, -0.18, Math.min(1, dt * 10));
+        this.hero.rightArm.rotation.z = THREE.MathUtils.lerp(this.hero.rightArm.rotation.z, 0.18, Math.min(1, dt * 10));
         this.hero.leftArm.rotation.x = THREE.MathUtils.lerp(this.hero.leftArm.rotation.x, 0.72, Math.min(1, dt * 10));
-        this.hero.leftArm.rotation.z = THREE.MathUtils.lerp(this.hero.leftArm.rotation.z, -0.58, Math.min(1, dt * 10));
+        this.hero.leftArm.rotation.z = THREE.MathUtils.lerp(this.hero.leftArm.rotation.z, 0.58, Math.min(1, dt * 10));
       } else {
         this.hero.bodyGroup.rotation.x = this.isGliding ? 0.65 : 0.18;
         this.hero.leftLeg.rotation.x = this.isGliding ? 0.28 : 0.18;
@@ -3480,33 +3914,33 @@ export class ViceGameEngine {
       if (this.punchStep === 0) {
         // Left Jab: quick forward drive, tight right guard
         const ext = easeSnap - windup * 0.3;
-        this.hero.bodyGroup.rotation.y = -0.32 * windup + 0.48 * easeSnap;
+        this.hero.bodyGroup.rotation.y = 0.32 * windup - 0.48 * easeSnap;
         this.hero.bodyGroup.rotation.x += 0.16 * easeSnap;
         this.hero.bodyGroup.position.y = -0.05 * windup;
         this.hero.leftArm.rotation.x = -0.42 - ext * 1.28;
-        this.hero.leftArm.rotation.z = -0.18 + 0.24 * easeSnap;
+        this.hero.leftArm.rotation.z = 0.18 - 0.24 * easeSnap;
         this.hero.rightArm.rotation.x = -0.95;
-        this.hero.rightArm.rotation.z = 0.28;
+        this.hero.rightArm.rotation.z = -0.28;
       } else if (this.punchStep === 1) {
         // Right Cross: deep torso coil into explosive straight strike
         const ext = easeSnap - windup * 0.48;
-        this.hero.bodyGroup.rotation.y = 0.52 * windup - 0.66 * easeSnap;
+        this.hero.bodyGroup.rotation.y = -0.52 * windup + 0.66 * easeSnap;
         this.hero.bodyGroup.rotation.x += 0.26 * easeSnap - 0.08 * windup;
         this.hero.bodyGroup.position.y = -0.08 * windup;
         this.hero.rightArm.rotation.x = -0.35 - ext * 1.42;
-        this.hero.rightArm.rotation.z = 0.22 - 0.34 * easeSnap;
+        this.hero.rightArm.rotation.z = -0.22 + 0.34 * easeSnap;
         this.hero.leftArm.rotation.x = -1.05;
-        this.hero.leftArm.rotation.z = -0.32;
+        this.hero.leftArm.rotation.z = 0.32;
       } else {
         // Heavy Uppercut / Haymaker Finisher: low crouch coil -> rising powerhouse arc!
         const ext = easeSnap - windup * 0.55;
-        this.hero.bodyGroup.rotation.y = 0.68 * windup - 0.88 * easeSnap;
+        this.hero.bodyGroup.rotation.y = -0.68 * windup + 0.88 * easeSnap;
         this.hero.bodyGroup.rotation.x += 0.28 * windup - 0.18 * easeSnap;
         this.hero.bodyGroup.position.y = -0.16 * windup + 0.1 * easeSnap;
         this.hero.rightArm.rotation.x = 0.18 * windup - ext * 2.15;
-        this.hero.rightArm.rotation.z = 0.48 * windup - 0.52 * easeSnap;
+        this.hero.rightArm.rotation.z = -0.48 * windup + 0.52 * easeSnap;
         this.hero.leftArm.rotation.x = -0.75 + 0.35 * easeSnap;
-        this.hero.leftArm.rotation.z = -0.42;
+        this.hero.leftArm.rotation.z = 0.42;
       }
       if (this.grounded) {
         this.hero.leftLeg.rotation.x = this.punchStep === 0 ? -0.32 * easeSnap : 0.25 * easeSnap;
@@ -3529,9 +3963,9 @@ export class ViceGameEngine {
       this.hero.rightLeg.rotation.x = 0.52 * windup - 1.82 * easeSnap;
       this.hero.leftLeg.rotation.x = -0.1 * windup + 0.32 * easeSnap;
       this.hero.leftArm.rotation.x = -0.68 * easeSnap;
-      this.hero.leftArm.rotation.z = -0.45 * easeSnap;
+      this.hero.leftArm.rotation.z = 0.45 * easeSnap;
       this.hero.rightArm.rotation.x = 0.38 * easeSnap;
-      this.hero.rightArm.rotation.z = 0.42 * easeSnap;
+      this.hero.rightArm.rotation.z = -0.42 * easeSnap;
     } else if (this.landPoseTimer > 0 && this.grounded) {
       // Iconic Spider-Man 3-point superhero landing crouch!
       const p = THREE.MathUtils.clamp(1 - this.landPoseTimer / Math.max(0.01, this.landPoseDuration), 0, 1);
@@ -3554,9 +3988,9 @@ export class ViceGameEngine {
       this.hero.rightLeg.rotation.x = 0.66 * easeW;
       this.hero.rightLeg.rotation.z = 0.16 * easeW;
       this.hero.rightArm.rotation.x = -1.08 * easeW;
-      this.hero.rightArm.rotation.z = -0.22 * easeW;
+      this.hero.rightArm.rotation.z = 0.22 * easeW;
       this.hero.leftArm.rotation.x = 0.9 * easeW;
-      this.hero.leftArm.rotation.z = -0.64 * easeW;
+      this.hero.leftArm.rotation.z = 0.64 * easeW;
     } else if (this.grounded || this.pvy >= -1.0 || this.isGliding) {
       this.hero.bodyGroup.rotation.y = THREE.MathUtils.lerp(this.hero.bodyGroup.rotation.y, 0, Math.min(1, dt * 14));
       this.hero.bodyGroup.position.y = THREE.MathUtils.lerp(this.hero.bodyGroup.position.y, 0, Math.min(1, dt * 14));
@@ -3564,6 +3998,22 @@ export class ViceGameEngine {
       this.hero.rightArm.rotation.z = THREE.MathUtils.lerp(this.hero.rightArm.rotation.z, 0, Math.min(1, dt * 14));
       this.hero.leftLeg.rotation.z = THREE.MathUtils.lerp(this.hero.leftLeg.rotation.z, 0, Math.min(1, dt * 14));
       this.hero.rightLeg.rotation.z = THREE.MathUtils.lerp(this.hero.rightLeg.rotation.z, 0, Math.min(1, dt * 14));
+    }
+    this.weaponRecoil = Math.max(0, this.weaponRecoil - dt * 5.2);
+    if (this.weaponDrawn && this.punchTimer <= 0 && this.kickTimer <= 0 && this.landPoseTimer <= 0) {
+      const spec = WEAPONS.find((w) => w.id === this.saveData.activeWeapon) || WEAPONS[0];
+      // Negative camPitch looks UP, so +camPitch pitches the arm upward cleanly toward the reticle!
+      const aimPitchX = -Math.PI * 0.50 + this.camPitch * 0.80 + this.weaponRecoil * 0.30;
+      const rightOutZ = spec.twoHanded ? -0.08 : -0.13;
+      this.hero.rightArm.rotation.x = THREE.MathUtils.lerp(this.hero.rightArm.rotation.x, aimPitchX, Math.min(1, dt * 16));
+      this.hero.rightArm.rotation.z = THREE.MathUtils.lerp(this.hero.rightArm.rotation.z, rightOutZ, Math.min(1, dt * 14));
+      if (spec.id === 'dualpistol') {
+        this.hero.leftArm.rotation.x = THREE.MathUtils.lerp(this.hero.leftArm.rotation.x, aimPitchX, Math.min(1, dt * 16));
+        this.hero.leftArm.rotation.z = THREE.MathUtils.lerp(this.hero.leftArm.rotation.z, 0.13, Math.min(1, dt * 14));
+      } else if (spec.twoHanded) {
+        this.hero.leftArm.rotation.x = THREE.MathUtils.lerp(this.hero.leftArm.rotation.x, aimPitchX * 0.96, Math.min(1, dt * 16));
+        this.hero.leftArm.rotation.z = THREE.MathUtils.lerp(this.hero.leftArm.rotation.z, -0.46, Math.min(1, dt * 14));
+      }
     }
     this.hero.muzzleFlash.visible = this.muzzleTimer > 0;
   }
@@ -3722,21 +4172,48 @@ export class ViceGameEngine {
         v.policeLights.redMat.emissiveIntensity = flashRed ? 4.2 : 0.3;
         v.policeLights.blueMat.emissiveIntensity = flashRed ? 0.3 : 4.2;
       }
-      // Rising engine smoke for heavily damaged (3+ hits) and broken cars
-      if (v.broken || (v.hitCount ?? 0) >= 3) {
+      // Rising engine smoke starting from Hit 1, thickening every hit into broken wreck
+      const hits = v.hitCount ?? 0;
+      if (v.broken || hits >= 1) {
         v.smokeTimer = (v.smokeTimer ?? 0) - dt;
         if (v.smokeTimer <= 0) {
-          v.smokeTimer = v.broken ? 0.18 : 0.36;
+          v.smokeTimer = v.broken
+            ? 0.16
+            : hits >= 4
+            ? 0.19
+            : hits === 3
+            ? 0.28
+            : hits === 2
+            ? 0.38
+            : 0.48;
+          const smokeColor = v.broken
+            ? 0x1f242b
+            : hits >= 4
+            ? 0x374151
+            : hits === 3
+            ? 0x5b6370
+            : hits === 2
+            ? 0x7b8491
+            : 0x9ca3af;
+          const smokeSize = v.broken
+            ? 2.8
+            : hits >= 4
+            ? 2.3
+            : hits === 3
+            ? 1.95
+            : hits === 2
+            ? 1.65
+            : 1.4;
           const hoodX = v.x + Math.sin(v.yaw) * 1.45;
           const hoodZ = v.z + Math.cos(v.yaw) * 1.45;
           this.spawnSmokePuff(
             hoodX + (Math.random() - 0.5) * 0.4,
             v.y + 1.05,
             hoodZ + (Math.random() - 0.5) * 0.4,
-            v.broken ? 0x1f242b : 0x6b7280,
-            v.broken ? 2.8 : 1.7
+            smokeColor,
+            smokeSize
           );
-          if (v.broken && Math.random() < 0.38) {
+          if ((v.broken && Math.random() < 0.38) || (hits >= 4 && Math.random() < 0.24)) {
             this.spawnSmokePuff(hoodX, v.y + 1.0, hoodZ, 0xff6b2b, 1.35);
           }
         }
@@ -4240,6 +4717,7 @@ export class ViceGameEngine {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
+      if (p.gravity) p.vy -= 18 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
@@ -4294,17 +4772,22 @@ export class ViceGameEngine {
             this.heli.hull = Math.max(80, this.heli.hull - p.damage * 0.7);
           } else if (this.activeVehicle) {
             this.damageVehicle(this.activeVehicle, 1);
-          } else {
-            this.health -= p.damage;
+          } else if (!this.isDead) {
+            this.health = Math.max(0, this.health - p.damage);
             if (this.health <= 0) {
-              // Classic Vice Town Hospital Recovery!
-              this.health = this.maxHealth;
-              this.energy = this.maxEnergy;
-              this.threatLevel = 0;
-              this.px = this.city.hospitalCenter.x;
-              this.pz = this.city.hospitalCenter.z - 2;
-              this.py = 0;
-              this.showToast('Recovered at Vice General Hospital', 'emerald');
+              // Die immediately — NO instant hospital heal! Wake up after 3 seconds in Jail.
+              this.isDead = true;
+              this.deathTimer = 3.0;
+              this.weaponDrawn = false;
+              this.syncHeldWeapon();
+              this.pvx = 0;
+              this.pvy = 0;
+              this.pvz = 0;
+              this.isGliding = false;
+              this.audio.playExplosion();
+              this.camShake = 0.4;
+              this.spawnBurst(this.px, this.py + 0.9, this.pz, 0xff4d6d, 14);
+              this.emitHud();
             }
           }
           this.invulnTimer = 0.25;
@@ -4493,13 +4976,13 @@ export class ViceGameEngine {
   }
 
   private updateSpecialActivities(dt: number): void {
-    // Hospital Healing Pad
-    if (Math.hypot(this.px - this.city.hospitalCenter.x, this.pz - this.city.hospitalCenter.z) < 6.5) {
+    // Hospital Healing Pad (disabled while dead!)
+    if (!this.isDead && Math.hypot(this.px - this.city.hospitalCenter.x, this.pz - this.city.hospitalCenter.z) < 6.5) {
       this.health = Math.min(this.maxHealth, this.health + dt * 45);
       this.energy = Math.min(this.maxEnergy, this.energy + dt * 45);
     }
-    // Skill Regen passive
-    if (this.saveData.heroSkills.regen > 0) {
+    // Skill Regen passive (disabled while dead!)
+    if (!this.isDead && this.saveData.heroSkills.regen > 0) {
       this.health = Math.min(this.maxHealth, this.health + dt * this.saveData.heroSkills.regen * 1.4);
     }
     // Check Street Race Checkpoint
@@ -4546,18 +5029,55 @@ export class ViceGameEngine {
         if (mat instanceof THREE.MeshBasicMaterial && mat.transparent) {
           mat.opacity = Math.max(0, (1 - progress) * 0.65);
         }
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y += pt.vy * dt;
+        pt.mesh.position.z += pt.vz * dt;
+      } else if (pt.isDebris) {
+        pt.vy -= 22 * dt;
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y += pt.vy * dt;
+        pt.mesh.position.z += pt.vz * dt;
+        pt.mesh.rotation.x += (pt.rx ?? 0) * dt;
+        pt.mesh.rotation.y += (pt.ry ?? 0) * dt;
+        pt.mesh.rotation.z += (pt.rz ?? 0) * dt;
+        const floor = pt.floorY ?? 0.08;
+        if (pt.mesh.position.y <= floor) {
+          pt.mesh.position.y = floor;
+          if (pt.vy < -2.2) {
+            pt.vy = -pt.vy * 0.32;
+            pt.vx *= 0.68;
+            pt.vz *= 0.68;
+            pt.rx = (pt.rx ?? 0) * 0.6;
+            pt.ry = (pt.ry ?? 0) * 0.6;
+            pt.rz = (pt.rz ?? 0) * 0.6;
+          } else {
+            pt.vy = 0;
+            pt.vx *= Math.pow(0.12, dt);
+            pt.vz *= Math.pow(0.12, dt);
+            pt.rx = (pt.rx ?? 0) * Math.pow(0.1, dt);
+            pt.ry = (pt.ry ?? 0) * Math.pow(0.1, dt);
+            pt.rz = (pt.rz ?? 0) * Math.pow(0.1, dt);
+          }
+        }
+        if (pt.life < 0.45) {
+          const fade = Math.max(0.01, pt.life / 0.45);
+          pt.mesh.scale.multiplyScalar(Math.pow(fade, dt * 8));
+        }
       } else {
         pt.vy -= 18 * dt;
         const s = Math.max(0.01, pt.life / pt.maxLife);
         pt.mesh.scale.setScalar(s);
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y += pt.vy * dt;
+        pt.mesh.position.z += pt.vz * dt;
       }
-      pt.mesh.position.x += pt.vx * dt;
-      pt.mesh.position.y += pt.vy * dt;
-      pt.mesh.position.z += pt.vz * dt;
       if (pt.life <= 0) {
         this.scene.remove(pt.mesh);
-        if (pt.rise && pt.mesh.material instanceof THREE.Material) {
+        if ((pt.rise || pt.isDebris) && pt.mesh.material instanceof THREE.Material) {
           pt.mesh.material.dispose();
+        }
+        if (pt.ownsGeo) {
+          pt.mesh.geometry.dispose();
         }
         this.particles.splice(i, 1);
       }
@@ -4595,23 +5115,65 @@ export class ViceGameEngine {
         this.camYaw += yawInput * 2.2 * dt;
       }
       if (pitchInput !== 0) {
-        this.camPitch = THREE.MathUtils.clamp(this.camPitch + pitchInput * 1.45 * dt, -0.06, 0.78);
+        const minPitch = this.weaponDrawn && !this.activeVehicle ? -0.52 : -0.06;
+        const maxPitch = this.weaponDrawn && !this.activeVehicle ? 0.78 : 0.78;
+        const pitchRate = this.weaponDrawn && this.saveData.activeWeapon === 'sniper' ? 1.05 : 1.7;
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch + pitchInput * pitchRate * dt, minPitch, maxPitch);
       }
     }
 
     const isDriving = Boolean(this.activeVehicle);
     const isAerial = this.cameraMode === 'aerial';
     const isClose = this.cameraMode === 'hood';
+    const isAimingWeapon = this.weaponDrawn && !isDriving && !isAerial;
+    const isSniper = isAimingWeapon && this.saveData.activeWeapon === 'sniper';
 
-    // Tight Rope Hero Vice Town third-person framing on foot
-    const dist = isAerial ? (isDriving ? 22 : 18) : isClose ? (isDriving ? 2.2 : 2.35) : isDriving ? 10.5 : 3.45;
-    const heightOff = isAerial ? (isDriving ? 14 : 13) : isClose ? (isDriving ? 2.0 : 0.18) : isDriving ? 3.8 : 0.18;
-    const shoulderRight = isDriving || isAerial ? 0 : isClose ? 0.4 : 0.24;
+    // Roblox Rivals–inspired competitive TPS weapon camera, pulled back slightly
+    // so your entire hero body AND right-hand weapon remain clearly visible:
+    // razor-snappy tracking, wide high-awareness FOV, clean elevated shoulder view,
+    // crisp straight-ahead sightline through the center tactical crosshair.
+    const dist = isAerial
+      ? isDriving
+        ? 22
+        : 18
+      : isAimingWeapon
+      ? isSniper
+        ? 2.55
+        : 3.45
+      : isClose
+      ? isDriving
+        ? 2.2
+        : 2.15
+      : isDriving
+      ? 10.5
+      : 3.05;
+    const heightOff = isAerial
+      ? isDriving
+        ? 14
+        : 13
+      : isAimingWeapon
+      ? isSniper
+        ? 0.36
+        : 0.62
+      : isClose
+      ? isDriving
+        ? 2.0
+        : 0.46
+      : isDriving
+      ? 3.8
+      : 0.52;
+    const shoulderRight = isDriving || isAerial ? 0 : isAimingWeapon ? (isSniper ? 0.72 : 0.90) : isClose ? 0.4 : 0.24;
 
     const rightX = Math.cos(this.camYaw);
     const rightZ = -Math.sin(this.camYaw);
+    const speedOnFoot = Math.hypot(this.pvx, this.pvz);
+    const aimBob = isAimingWeapon && this.grounded && speedOnFoot > 1.2 ? Math.sin(this.walkPhase * 1.15) * 0.022 : 0;
+    const recoilLift = isAimingWeapon ? this.weaponRecoil * 0.045 : 0;
+
     const targetX = this.px + rightX * shoulderRight;
-    const targetY = this.py + (isDriving ? 1.45 : isAerial ? 1.75 : isClose ? 1.48 : 1.3);
+    const targetY =
+      this.py +
+      (isDriving ? 1.45 : isAerial ? 1.75 : isAimingWeapon ? 1.66 + aimBob + recoilLift : isClose ? 1.60 : 1.48);
     const targetZ = this.pz + rightZ * shoulderRight;
 
     if (isClose && isDriving && this.activeVehicle) {
@@ -4621,10 +5183,10 @@ export class ViceGameEngine {
     } else {
       const sinP = Math.sin(this.camPitch);
       const cosP = Math.cos(this.camPitch);
-      const pitchLift = isDriving || isAerial ? sinP * dist * 0.65 : sinP * dist * 0.85;
+      const pitchLift = isDriving || isAerial ? sinP * dist * 0.65 : isAimingWeapon ? sinP * dist * 0.95 : sinP * dist * 0.85;
       let cx = targetX + Math.sin(this.camYaw) * dist * cosP;
       let cz = targetZ + Math.cos(this.camYaw) * dist * cosP;
-      const minCamY = isDriving ? 1.2 : Math.max(0.75, this.py + 0.65);
+      const minCamY = isDriving ? 1.2 : isAimingWeapon ? Math.max(0.65, this.py + 0.60) : Math.max(0.75, this.py + 0.65);
       const cy = Math.max(minCamY, targetY + heightOff + pitchLift);
 
       // Keep the close on-foot camera from clipping inside buildings
@@ -4635,7 +5197,16 @@ export class ViceGameEngine {
       }
 
       _v1.set(cx, cy, cz);
-      _v2.set(targetX, targetY, targetZ);
+      if (isAimingWeapon) {
+        // Project the look target far downrange straight through the center crosshair
+        const lookDist = 60;
+        const fwdX = -Math.sin(this.camYaw) * cosP;
+        const fwdY = -sinP - recoilLift * 0.2;
+        const fwdZ = -Math.cos(this.camYaw) * cosP;
+        _v2.set(cx + fwdX * lookDist, cy + fwdY * lookDist, cz + fwdZ * lookDist);
+      } else {
+        _v2.set(targetX, targetY, targetZ);
+      }
     }
 
     if (this.camShake > 0) {
@@ -4643,19 +5214,24 @@ export class ViceGameEngine {
       _v1.y += (Math.random() - 0.5) * this.camShake;
     }
 
-    const dampSpeed = isDriving || isAerial ? 11 : 14;
+    const dampSpeed = isDriving || isAerial ? 11 : isAimingWeapon ? 36 : 14;
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _v1.x, dampSpeed, dt);
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _v1.y, dampSpeed, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _v1.z, dampSpeed, dt);
     this.camera.lookAt(_v2);
 
-    // Dynamic FOV widening on Nitro boost / Air Glide / Running
+    // Dynamic FOV: wide competitive Rivals weapon FOV (68°, 73° sprinting),
+    // crisp sniper zoom (38°), smooth exploration/driving FOV
     const onFootRunning =
       !isDriving &&
       !isAerial &&
       (this.runMode || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
-      Math.hypot(this.pvx, this.pvz) > 13.5;
-    const targetFov = this.isGliding
+      speedOnFoot > 13.5;
+    const targetFov = isAimingWeapon
+      ? isSniper
+        ? 38
+        : (onFootRunning ? 73 : 68) - this.weaponRecoil * 1.2
+      : this.isGliding
       ? 68
       : isDriving && this.activeVehicle && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && Math.abs(this.activeVehicle.speed) > 20
       ? 74
@@ -4664,12 +5240,14 @@ export class ViceGameEngine {
       : isAerial
       ? 62
       : isClose
-      ? (onFootRunning ? 60 : 56)
+      ? onFootRunning
+        ? 60
+        : 56
       : onFootRunning
       ? 63
       : 58;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, isAimingWeapon ? 14 : 7, dt);
       this.camera.updateProjectionMatrix();
     }
   }
@@ -4694,6 +5272,55 @@ export class ViceGameEngine {
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _v3.y, 8, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _v3.z, 8, dt);
     this.camera.lookAt(v.x, v.y + 0.75, v.z);
+  }
+
+  private updateShopCamera(dt: number): void {
+    // Frame the hero standing tall and clearly visible on the RIGHT side of the screen
+    // holding the active 3D weapon while the left side holds the Weapons categories panel.
+    const hx = this.px;
+    const hy = this.py;
+    const hz = this.pz;
+    const a = this.shopOrbitAngle;
+    const rad = 3.55;
+    // Screen-left vector perpendicular to look direction (-sin(a), -cos(a))
+    const rightX = Math.cos(a);
+    const rightZ = -Math.sin(a);
+    const shiftLeft = -1.28; // negative right => shifts camera & lookAt left => hero stands on RIGHT!
+
+    const targetX = hx + rightX * shiftLeft;
+    const targetY = hy + 1.12;
+    const targetZ = hz + rightZ * shiftLeft;
+
+    _v3.set(targetX + Math.sin(a) * rad, hy + 1.42, targetZ + Math.cos(a) * rad);
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _v3.x, 10, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _v3.y, 10, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _v3.z, 10, dt);
+    this.camera.lookAt(targetX, targetY, targetZ);
+
+    if (Math.abs(this.camera.fov - 50) > 0.1) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 50, 9, dt);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Proud ready pose so every weapon stands out clearly in the hero's hands on the right
+    this.hero.bodyGroup.position.y = Math.sin(this.elapsed * 2.1) * 0.015;
+    this.hero.bodyGroup.rotation.set(0, 0, 0);
+    this.hero.leftLeg.rotation.set(0.05, 0, 0);
+    this.hero.rightLeg.rotation.set(-0.05, 0, 0);
+    const spec = WEAPONS.find((w) => w.id === this.saveData.activeWeapon) || WEAPONS[0];
+    this.hero.rightArm.rotation.x = THREE.MathUtils.lerp(this.hero.rightArm.rotation.x, -Math.PI * 0.44, Math.min(1, dt * 10));
+    this.hero.rightArm.rotation.z = THREE.MathUtils.lerp(this.hero.rightArm.rotation.z, -0.14, Math.min(1, dt * 10));
+    if (spec.id === 'dualpistol') {
+      this.hero.leftArm.rotation.x = THREE.MathUtils.lerp(this.hero.leftArm.rotation.x, -Math.PI * 0.44, Math.min(1, dt * 10));
+      this.hero.leftArm.rotation.z = THREE.MathUtils.lerp(this.hero.leftArm.rotation.z, 0.14, Math.min(1, dt * 10));
+    } else if (spec.twoHanded) {
+      this.hero.leftArm.rotation.x = THREE.MathUtils.lerp(this.hero.leftArm.rotation.x, -Math.PI * 0.42, Math.min(1, dt * 10));
+      this.hero.leftArm.rotation.z = THREE.MathUtils.lerp(this.hero.leftArm.rotation.z, -0.46, Math.min(1, dt * 10));
+    } else {
+      this.hero.leftArm.rotation.x = THREE.MathUtils.lerp(this.hero.leftArm.rotation.x, 0.06, Math.min(1, dt * 10));
+      this.hero.leftArm.rotation.z = THREE.MathUtils.lerp(this.hero.leftArm.rotation.z, 0.08, Math.min(1, dt * 10));
+    }
+    this.hero.muzzleFlash.visible = false;
   }
 
   private updateTitleCamera(): void {
@@ -4803,6 +5430,8 @@ export class ViceGameEngine {
       isGliding: this.isGliding,
       isAirborne: !this.grounded,
       isRunning: this.runMode || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      isDead: this.isDead,
+      deathTimer: Math.max(0, this.deathTimer),
       shockwaveCooldown: this.shockwaveCooldown / this.shockwaveMaxCd,
       shockwaveReady: this.shockwaveCooldown <= 0 && this.energy >= 22,
       repulsorCooldown: this.repulsorCooldown,
@@ -4822,6 +5451,7 @@ export class ViceGameEngine {
       defeatedEnemies: this.saveData.defeatedEnemies,
       wantedStars: Math.min(5, Math.floor(this.threatLevel)),
       activeWeapon: this.saveData.activeWeapon,
+      weaponDrawn: this.weaponDrawn,
       garageFocus: this.garageFocus,
       saveData: {
         ...this.saveData,

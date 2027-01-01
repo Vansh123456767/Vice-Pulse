@@ -7,6 +7,7 @@ import {
   VehicleId,
   VEHICLE_SPECS,
   VehicleSpec,
+  WeaponId,
 } from './types';
 
 export interface HeroModelHandle {
@@ -472,16 +473,16 @@ export function createHeroModel(
 
     return pivot;
   };
-  const leftArm = makeArm(-1);
-  const rightArm = makeArm(1);
+  const leftArm = makeArm(1);
+  const rightArm = makeArm(-1);
   bodyGroup.add(leftArm, rightArm);
 
   // Subtle Repulsor Muzzle Flash on Right Hand
   const muzzleFlash = new THREE.Mesh(
-    new THREE.SphereGeometry(0.2, 8, 8),
-    new THREE.MeshBasicMaterial({ color: outfit.visorColor, transparent: true, opacity: 0.9 })
+    new THREE.SphereGeometry(0.18, 8, 8),
+    new THREE.MeshBasicMaterial({ color: outfit.visorColor, transparent: true, opacity: 0.92 })
   );
-  muzzleFlash.position.set(0.06, -0.64, 0.18);
+  muzzleFlash.position.set(-0.06, -0.92, 0.08);
   muzzleFlash.visible = false;
   rightArm.add(muzzleFlash);
 
@@ -2305,6 +2306,172 @@ export function createBrokenCarModel(
   // Scale uniformly to match the broken vehicle's footprint
   root.scale.set(targetWidth / 1.98, 1, targetLength / 4.55);
   return root;
+}
+
+/**
+ * Low-poly 3D handheld weapon models for all 15 arsenal weapons.
+ * Barrel points along +Z, top sights along +Y, grip anchored near (0, 0, 0).
+ */
+export function createWeaponModel(id: WeaponId): THREE.Group {
+  if (id === 'pistol' || id === 'dualpistol') {
+    const p = createPolicePistolModel();
+    p.scale.setScalar(1.36);
+    p.position.set(0, 0.05, 0.09);
+    return p;
+  }
+
+  const g = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: 0x525a66, roughness: 0.42, metalness: 0.52, flatShading: true });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.62, metalness: 0.28, flatShading: true });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9aa6b5, roughness: 0.34, metalness: 0.62, flatShading: true });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8e5630, roughness: 0.78, metalness: 0.05, flatShading: true });
+  const olive = new THREE.MeshStandardMaterial({ color: 0x566a45, roughness: 0.72, metalness: 0.12, flatShading: true });
+
+  const glow = (hex: number) =>
+    new THREE.MeshBasicMaterial({ color: hex });
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    g.add(mesh);
+    return mesh;
+  };
+  const cyl = (r1: number, r2: number, h: number, seg: number, x: number, y: number, z: number, mat: THREE.Material) => {
+    const geo = new THREE.CylinderGeometry(r1, r2, h, seg);
+    geo.rotateX(Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    g.add(mesh);
+    return mesh;
+  };
+
+  if (id === 'repulsor') {
+    box(0.09, 0.095, 0.34, 0, 0.05, 0.08, steel);
+    box(0.075, 0.06, 0.22, 0, 0.02, 0.02, dark);
+    cyl(0.032, 0.032, 0.05, 8, 0, 0.055, 0.26, glow(0x22f0ff));
+    box(0.096, 0.02, 0.16, 0, 0.095, 0.12, glow(0x22f0ff));
+    box(0.055, 0.14, 0.07, 0, -0.06, -0.02, dark).rotation.x = -0.22;
+  } else if (id === 'smg') {
+    box(0.075, 0.10, 0.38, 0, 0.06, 0.08, metal);
+    box(0.045, 0.03, 0.26, 0, 0.12, 0.08, dark); // top rail
+    cyl(0.02, 0.02, 0.18, 6, 0, 0.075, 0.34, dark); // barrel
+    box(0.045, 0.18, 0.06, 0, -0.07, 0.14, dark).rotation.x = 0.2; // mag
+    box(0.055, 0.14, 0.065, 0, -0.06, -0.04, dark).rotation.x = -0.22; // grip
+    box(0.04, 0.06, 0.20, 0, 0.06, -0.20, metal); // folded stock
+  } else if (id === 'shotgun') {
+    box(0.08, 0.10, 0.42, 0, 0.06, 0.04, dark);
+    cyl(0.024, 0.024, 0.56, 7, 0, 0.09, 0.42, steel); // barrel
+    cyl(0.02, 0.02, 0.42, 7, 0, 0.04, 0.34, metal); // mag tube
+    box(0.082, 0.07, 0.22, 0, 0.035, 0.34, wood); // pump forend
+    box(0.065, 0.14, 0.32, 0, 0.01, -0.30, wood).rotation.x = -0.15; // stock
+  } else if (id === 'autoshotgun') {
+    box(0.095, 0.12, 0.48, 0, 0.065, 0.08, metal);
+    cyl(0.034, 0.034, 0.40, 8, 0, 0.085, 0.42, dark); // shrouded barrel
+    cyl(0.11, 0.11, 0.09, 10, 0, -0.07, 0.18, dark); // drum mag
+    box(0.06, 0.15, 0.07, 0, -0.07, -0.04, dark).rotation.x = -0.22;
+    box(0.07, 0.12, 0.26, 0, 0.04, -0.28, metal);
+    box(0.055, 0.03, 0.16, 0, 0.13, 0.12, glow(0xf97316));
+  } else if (id === 'carbine') {
+    // Detailed low-poly FN SCAR-H battle rifle (inspired by Kristian M's Scar-H on Poly Pizza)
+    const tan = new THREE.MeshStandardMaterial({ color: 0xc9ab76, roughness: 0.62, metalness: 0.14, flatShading: true });
+    const tanDark = new THREE.MeshStandardMaterial({ color: 0xa68754, roughness: 0.68, metalness: 0.12, flatShading: true });
+    // Upper receiver & side rails
+    box(0.078, 0.088, 0.56, 0, 0.076, 0.14, tan);
+    box(0.092, 0.022, 0.22, 0, 0.068, 0.30, dark); // left/right handguard rails
+    box(0.036, 0.018, 0.60, 0, 0.128, 0.16, dark); // full-length top Picatinny rail
+    // Lower receiver & magwell
+    box(0.064, 0.068, 0.34, 0, 0.016, 0.08, tanDark);
+    // Signature straight 7.62×51 magazine + dark floorplate
+    box(0.044, 0.18, 0.085, 0, -0.09, 0.18, tanDark).rotation.x = 0.08;
+    box(0.048, 0.022, 0.09, 0, -0.18, 0.187, dark).rotation.x = 0.08;
+    // Pistol grip & angled tactical foregrip
+    box(0.05, 0.15, 0.068, 0, -0.065, -0.03, dark).rotation.x = -0.24;
+    box(0.042, 0.095, 0.05, 0, -0.026, 0.34, dark).rotation.x = 0.38;
+    // Front gas block, extended fluted barrel & multi-port muzzle brake
+    box(0.056, 0.072, 0.09, 0, 0.078, 0.46, dark);
+    cyl(0.02, 0.02, 0.28, 7, 0, 0.074, 0.56, steel);
+    cyl(0.026, 0.024, 0.065, 7, 0, 0.074, 0.71, dark);
+    // Flip-up iron sights (front & rear)
+    box(0.024, 0.042, 0.028, 0, 0.132, 0.46, dark);
+    box(0.03, 0.032, 0.032, 0, 0.152, -0.10, dark);
+    // Holographic optic hood + glowing amber reticle window
+    box(0.056, 0.052, 0.11, 0, 0.162, 0.08, dark);
+    box(0.042, 0.028, 0.012, 0, 0.162, 0.138, glow(0xfbbf24));
+    // Side charging handle (visible on camera-facing side!)
+    box(0.048, 0.02, 0.026, -0.056, 0.086, 0.18, steel);
+    // Iconic SCAR-H folding "boot" buttstock with cheek riser & rubber pad
+    box(0.062, 0.095, 0.055, 0, 0.06, -0.16, dark); // hinge knuckle
+    box(0.064, 0.11, 0.26, 0, 0.045, -0.29, tan); // stock body
+    box(0.056, 0.038, 0.18, 0, 0.106, -0.25, tanDark); // raised cheek riser
+    box(0.066, 0.135, 0.035, 0, 0.025, -0.42, dark); // angled buttpad
+  } else if (id === 'akrifle') {
+    box(0.076, 0.105, 0.46, 0, 0.06, 0.08, metal);
+    box(0.07, 0.085, 0.28, 0, 0.055, 0.38, wood); // wood handguard
+    cyl(0.018, 0.018, 0.30, 6, 0, 0.07, 0.58, dark); // barrel
+    cyl(0.014, 0.014, 0.22, 6, 0, 0.115, 0.40, metal); // gas tube
+    box(0.046, 0.22, 0.075, 0, -0.09, 0.18, steel).rotation.x = 0.38; // banana mag
+    box(0.052, 0.14, 0.068, 0, -0.06, -0.04, wood).rotation.x = -0.24;
+    box(0.065, 0.125, 0.32, 0, 0.02, -0.28, wood).rotation.x = -0.14;
+  } else if (id === 'beam') {
+    box(0.09, 0.11, 0.44, 0, 0.06, 0.08, steel);
+    box(0.032, 0.045, 0.46, -0.032, 0.07, 0.42, dark); // twin rail L
+    box(0.032, 0.045, 0.46, 0.032, 0.07, 0.42, dark); // twin rail R
+    box(0.035, 0.035, 0.50, 0, 0.07, 0.40, glow(0x34d399)); // glowing core
+    box(0.055, 0.15, 0.07, 0, -0.06, -0.04, dark).rotation.x = -0.22;
+    box(0.07, 0.12, 0.26, 0, 0.04, -0.24, metal);
+  } else if (id === 'sniper') {
+    box(0.08, 0.10, 0.48, 0, 0.06, 0.04, dark);
+    cyl(0.02, 0.024, 0.78, 7, 0, 0.08, 0.62, steel); // long rail barrel
+    cyl(0.038, 0.034, 0.30, 8, 0, 0.155, 0.12, metal); // large scope
+    cyl(0.03, 0.03, 0.02, 8, 0, 0.155, 0.275, glow(0xa78bfa)); // scope lens
+    box(0.045, 0.03, 0.24, 0, 0.11, 0.46, glow(0xa78bfa)); // rail glow
+    box(0.055, 0.15, 0.068, 0, -0.06, -0.06, dark).rotation.x = -0.22;
+    box(0.07, 0.14, 0.34, 0, 0.035, -0.32, dark); // heavy stock
+  } else if (id === 'flamer') {
+    box(0.11, 0.12, 0.46, 0, 0.06, 0.12, dark);
+    cyl(0.042, 0.042, 0.36, 8, 0, 0.08, 0.46, steel); // wide nozzle
+    cyl(0.055, 0.055, 0.24, 8, 0, -0.07, 0.18, new THREE.MeshStandardMaterial({ color: 0xd9480f, roughness: 0.45, metalness: 0.2, flatShading: true })); // fuel tank
+    cyl(0.026, 0.026, 0.05, 6, 0, 0.08, 0.66, glow(0xfb923c)); // pilot flame
+    box(0.06, 0.15, 0.07, 0, -0.06, -0.04, dark).rotation.x = -0.22;
+    box(0.075, 0.11, 0.22, 0, 0.04, -0.20, metal);
+  } else if (id === 'plasma') {
+    box(0.14, 0.15, 0.52, 0, 0.07, 0.12, metal);
+    cyl(0.075, 0.058, 0.26, 8, 0, 0.08, 0.46, dark); // emitter dish
+    cyl(0.06, 0.06, 0.08, 8, 0, 0.08, 0.26, glow(0xff6b4a)); // energy coil
+    cyl(0.06, 0.06, 0.08, 8, 0, 0.08, 0.38, glow(0xff6b4a));
+    box(0.06, 0.16, 0.075, 0, -0.07, -0.05, dark).rotation.x = -0.22;
+    box(0.09, 0.13, 0.24, 0, 0.05, -0.22, dark);
+  } else if (id === 'grenadelauncher') {
+    box(0.10, 0.12, 0.30, 0, 0.06, -0.02, dark);
+    cyl(0.115, 0.115, 0.18, 8, 0, 0.065, 0.18, metal); // revolving drum
+    cyl(0.048, 0.048, 0.30, 8, 0, 0.09, 0.38, dark); // wide launcher tube
+    cyl(0.038, 0.038, 0.02, 8, 0, 0.09, 0.535, glow(0x84cc16));
+    box(0.058, 0.15, 0.072, 0, -0.06, -0.08, dark).rotation.x = -0.22;
+    box(0.07, 0.12, 0.26, 0, 0.035, -0.28, olive);
+  } else if (id === 'minigun') {
+    box(0.15, 0.16, 0.36, 0, 0.06, 0.08, dark);
+    box(0.05, 0.06, 0.22, 0, 0.17, 0.10, steel); // carry handle
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      cyl(0.016, 0.016, 0.62, 6, Math.cos(a) * 0.048, 0.07 + Math.sin(a) * 0.048, 0.52, steel);
+    }
+    cyl(0.072, 0.072, 0.04, 8, 0, 0.07, 0.72, glow(0xfacc15)); // barrel clamp
+    box(0.13, 0.16, 0.20, 0.11, -0.06, 0.14, olive); // ammo box
+    box(0.06, 0.14, 0.075, 0, -0.06, -0.06, dark);
+  } else if (id === 'rocket') {
+    cyl(0.078, 0.078, 1.06, 8, 0, 0.12, 0.14, olive); // shoulder tube
+    cyl(0.105, 0.078, 0.16, 8, 0, 0.12, -0.44, dark); // exhaust cone
+    cyl(0.085, 0.085, 0.08, 8, 0, 0.12, 0.66, dark); // muzzle ring
+    const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.24, 8), glow(0xfb7185));
+    warhead.rotation.x = Math.PI / 2;
+    warhead.position.set(0, 0.12, 0.78);
+    g.add(warhead); // protruding rocket warhead!
+    box(0.055, 0.16, 0.07, 0, -0.02, 0.02, dark); // pistol grip
+    box(0.04, 0.08, 0.05, -0.08, 0.19, 0.28, dark); // side sight
+  }
+
+  return g;
 }
 
 /**

@@ -113,6 +113,7 @@ export interface BuiltCity {
   lootCrates: LootCrateNode[];
   baseCenter: { x: number; z: number };
   hospitalCenter: { x: number; z: number };
+  jailCenter: { x: number; z: number };
   pdCenter: { x: number; z: number };
   arenaCenter: { x: number; z: number };
   raceStart: { x: number; z: number };
@@ -2334,6 +2335,92 @@ export function buildViceCity(
     height: 5.8,
   });
 
+  // --- Police Jail Cell (respawn location after dying) ---
+  const jailCenter = { x: pdCenter.x + 10.2, z: pdCenter.z - 5.5 };
+  const jailGroup = new THREE.Group();
+  jailGroup.position.set(jailCenter.x, 0, jailCenter.z);
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x646b75, roughness: 0.9, metalness: 0.08, flatShading: true });
+  const darkTrimMat = new THREE.MeshStandardMaterial({ color: 0x363b42, roughness: 0.85, metalness: 0.15, flatShading: true });
+  const barMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.45, metalness: 0.72, flatShading: true });
+
+  const cellFloor = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.2, 6.2), darkTrimMat);
+  cellFloor.position.set(0, 0.1, 0);
+  cellFloor.receiveShadow = true;
+  const cellRoof = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.42, 6.4), concreteMat);
+  cellRoof.position.set(0, 3.6, 0);
+  cellRoof.castShadow = true;
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(6.6, 3.5, 0.36), concreteMat);
+  backWall.position.set(0, 1.85, -2.92);
+  backWall.castShadow = true;
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.36, 3.5, 6.2), concreteMat);
+  leftWall.position.set(-3.12, 1.85, 0);
+  leftWall.castShadow = true;
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.36, 3.5, 6.2), concreteMat);
+  rightWall.position.set(3.12, 1.85, 0);
+  rightWall.castShadow = true;
+  jailGroup.add(cellFloor, cellRoof, backWall, leftWall, rightWall);
+
+  // Iron front bars with wide central walk-out doorway (-1.05..1.05 open!)
+  const barGeo = new THREE.CylinderGeometry(0.055, 0.055, 3.4, 6);
+  for (const bx of [-2.65, -2.15, -1.65, -1.15, 1.15, 1.65, 2.15, 2.65]) {
+    const bar = new THREE.Mesh(barGeo, barMat);
+    bar.position.set(bx, 1.8, 2.9);
+    jailGroup.add(bar);
+  }
+  const topRail = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.12, 0.12), barMat);
+  topRail.position.set(0, 3.32, 2.9);
+  const midRailL = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.09, 0.1), barMat);
+  midRailL.position.set(-2.05, 1.75, 2.9);
+  const midRailR = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.09, 0.1), barMat);
+  midRailR.position.set(2.05, 1.75, 2.9);
+  jailGroup.add(topRail, midRailL, midRailR);
+
+  // Cell cot bench & overhead amber lamp
+  const cot = new THREE.Mesh(
+    new THREE.BoxGeometry(2.3, 0.48, 0.95),
+    new THREE.MeshStandardMaterial({ color: 0x7a5b3e, roughness: 0.85, flatShading: true })
+  );
+  cot.position.set(-1.6, 0.42, -1.9);
+  const bulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.18, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+  );
+  bulb.position.set(0, 3.22, 0);
+  jailGroup.add(cot, bulb);
+
+  // Crisp "JAIL" rooftop signboard
+  const jailCanvas = document.createElement('canvas');
+  jailCanvas.width = 256;
+  jailCanvas.height = 96;
+  const jctx = jailCanvas.getContext('2d');
+  if (jctx) {
+    jctx.fillStyle = '#181c24';
+    jctx.fillRect(0, 0, 256, 96);
+    jctx.strokeStyle = '#f59e0b';
+    jctx.lineWidth = 8;
+    jctx.strokeRect(4, 4, 248, 88);
+    jctx.fillStyle = '#f8fafc';
+    jctx.font = 'bold 58px sans-serif';
+    jctx.textAlign = 'center';
+    jctx.textBaseline = 'middle';
+    jctx.fillText('JAIL', 128, 50);
+  }
+  const jailTex = new THREE.CanvasTexture(jailCanvas);
+  const jailSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 1.15),
+    new THREE.MeshBasicMaterial({ map: jailTex })
+  );
+  jailSign.position.set(0, 4.4, 2.95);
+  jailGroup.add(jailSign);
+
+  cityGroup.add(jailGroup);
+  // Colliders on back, left, and right walls ONLY (front doorway stays open to walk out!)
+  colliders.push(
+    { minX: jailCenter.x - 3.3, maxX: jailCenter.x + 3.3, minZ: jailCenter.z - 3.15, maxZ: jailCenter.z - 2.65, height: 3.9 },
+    { minX: jailCenter.x - 3.35, maxX: jailCenter.x - 2.85, minZ: jailCenter.z - 3.1, maxZ: jailCenter.z + 3.1, height: 3.9 },
+    { minX: jailCenter.x + 2.85, maxX: jailCenter.x + 3.35, minZ: jailCenter.z - 3.1, maxZ: jailCenter.z + 3.1, height: 3.9 }
+  );
+
   // --- Survival Arena Battle Ring ---
   const arenaCenter = { x: -116, z: -10 };
   const arenaMesh = createArenaMarkerModel();
@@ -2400,6 +2487,7 @@ export function buildViceCity(
     lootCrates,
     baseCenter,
     hospitalCenter,
+    jailCenter,
     pdCenter,
     arenaCenter,
     raceStart,

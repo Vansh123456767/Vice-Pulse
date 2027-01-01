@@ -137,18 +137,59 @@ export const OUTFIT_COLOR_SWATCHES = [
   '#3b4d3b',
 ];
 
-export type WeaponId = 'repulsor' | 'shotgun' | 'beam' | 'plasma' | 'minigun' | 'rocket';
+export type WeaponId =
+  | 'repulsor'
+  | 'pistol'
+  | 'smg'
+  | 'shotgun'
+  | 'dualpistol'
+  | 'carbine'
+  | 'autoshotgun'
+  | 'beam'
+  | 'akrifle'
+  | 'sniper'
+  | 'flamer'
+  | 'plasma'
+  | 'grenadelauncher'
+  | 'minigun'
+  | 'rocket';
+
+export type WeaponCategory =
+  | 'energy'
+  | 'pistol'
+  | 'smg'
+  | 'shotgun'
+  | 'rifle'
+  | 'sniper'
+  | 'heavy';
+
+export type WeaponFireStyle =
+  | 'bullet'
+  | 'energy'
+  | 'spread'
+  | 'burst'
+  | 'beam'
+  | 'flame'
+  | 'explosive'
+  | 'grenade';
 
 export interface WeaponSpec {
   id: WeaponId;
   key: string;
   name: string;
+  category: WeaponCategory;
+  fireStyle: WeaponFireStyle;
   role: string;
   price: number;
   damage: number;
   cooldown: number;
   energyCost: number;
   color: string;
+  twoHanded: boolean;
+  pellets?: number;
+  spread?: number;
+  speed?: number;
+  explosiveRadius?: number;
 }
 
 export const WEAPONS: WeaponSpec[] = [
@@ -156,67 +197,238 @@ export const WEAPONS: WeaponSpec[] = [
     id: 'repulsor',
     key: '1',
     name: 'Repulsor',
+    category: 'energy',
+    fireStyle: 'energy',
     role: 'Rapid plasma bolt',
     price: 0,
     damage: 34,
     cooldown: 0.19,
-    energyCost: 5,
+    energyCost: 4,
     color: '#22f0ff',
+    twoHanded: false,
+    speed: 78,
+  },
+  {
+    id: 'pistol',
+    key: '2',
+    name: 'Tactical 9mm',
+    category: 'pistol',
+    fireStyle: 'bullet',
+    role: 'Crisp semi-auto sidearm',
+    price: 0,
+    damage: 28,
+    cooldown: 0.22,
+    energyCost: 2,
+    color: '#d4c986',
+    twoHanded: false,
+    speed: 88,
+  },
+  {
+    id: 'smg',
+    key: '3',
+    name: 'Viper SMG',
+    category: 'smg',
+    fireStyle: 'bullet',
+    role: 'Rapid-fire brass rounds',
+    price: 900,
+    damage: 19,
+    cooldown: 0.1,
+    energyCost: 2,
+    color: '#cbd5e1',
+    twoHanded: true,
+    spread: 0.045,
+    speed: 92,
   },
   {
     id: 'shotgun',
-    key: '2',
+    key: '4',
     name: 'Pulse Scatter',
-    role: '5-bolt close spread',
+    category: 'shotgun',
+    fireStyle: 'spread',
+    role: '5-pellet close spread',
     price: 1100,
-    damage: 24,
+    damage: 22,
     cooldown: 0.52,
-    energyCost: 11,
+    energyCost: 9,
     color: '#ffb703',
+    twoHanded: true,
+    pellets: 5,
+    spread: 0.09,
+    speed: 68,
+  },
+  {
+    id: 'dualpistol',
+    key: '5',
+    name: 'Twin .45s',
+    category: 'pistol',
+    fireStyle: 'bullet',
+    role: 'Dual-wield double shot',
+    price: 1350,
+    damage: 24,
+    cooldown: 0.16,
+    energyCost: 3,
+    color: '#e2e8f0',
+    twoHanded: false,
+    pellets: 2,
+    spread: 0.035,
+    speed: 88,
+  },
+  {
+    id: 'carbine',
+    key: '6',
+    name: 'SCAR-H',
+    category: 'rifle',
+    fireStyle: 'burst',
+    role: 'Poly Pizza · 3-round burst',
+    price: 0,
+    damage: 28,
+    cooldown: 0.30,
+    energyCost: 4,
+    color: '#fbbf24',
+    twoHanded: true,
+    pellets: 3,
+    spread: 0.022,
+    speed: 98,
+  },
+  {
+    id: 'autoshotgun',
+    key: '7',
+    name: 'Breacher 12G',
+    category: 'shotgun',
+    fireStyle: 'spread',
+    role: '7-pellet heavy scatter',
+    price: 2100,
+    damage: 20,
+    cooldown: 0.42,
+    energyCost: 11,
+    color: '#f97316',
+    twoHanded: true,
+    pellets: 7,
+    spread: 0.115,
+    speed: 70,
   },
   {
     id: 'beam',
-    key: '3',
+    key: '8',
     name: 'Arc Beam',
+    category: 'energy',
+    fireStyle: 'beam',
     role: 'Instant precision laser',
     price: 2200,
     damage: 78,
     cooldown: 0.44,
-    energyCost: 12,
+    energyCost: 10,
     color: '#34d399',
+    twoHanded: true,
+  },
+  {
+    id: 'akrifle',
+    key: '9',
+    name: 'Ironclad AK',
+    category: 'rifle',
+    fireStyle: 'bullet',
+    role: 'Heavy assault rifle',
+    price: 2500,
+    damage: 38,
+    cooldown: 0.14,
+    energyCost: 3,
+    color: '#d97706',
+    twoHanded: true,
+    spread: 0.028,
+    speed: 96,
+  },
+  {
+    id: 'sniper',
+    key: '0',
+    name: 'Phantom Rail',
+    category: 'sniper',
+    fireStyle: 'beam',
+    role: 'Long-range zoom sniper',
+    price: 3100,
+    damage: 135,
+    cooldown: 0.85,
+    energyCost: 14,
+    color: '#a78bfa',
+    twoHanded: true,
+  },
+  {
+    id: 'flamer',
+    key: '—',
+    name: 'Inferno Jet',
+    category: 'heavy',
+    fireStyle: 'flame',
+    role: 'Short-range fire stream',
+    price: 3400,
+    damage: 16,
+    cooldown: 0.07,
+    energyCost: 2,
+    color: '#fb923c',
+    twoHanded: true,
+    speed: 32,
   },
   {
     id: 'plasma',
-    key: '4',
+    key: '—',
     name: 'Nova Cannon',
+    category: 'energy',
+    fireStyle: 'explosive',
     role: 'Explosive area orb',
     price: 3600,
     damage: 95,
     cooldown: 0.78,
-    energyCost: 20,
+    energyCost: 16,
     color: '#ff6b4a',
+    twoHanded: true,
+    speed: 44,
+    explosiveRadius: 10.5,
+  },
+  {
+    id: 'grenadelauncher',
+    key: '—',
+    name: 'Thumper GL',
+    category: 'heavy',
+    fireStyle: 'grenade',
+    role: 'Arcing blast shell',
+    price: 4100,
+    damage: 120,
+    cooldown: 0.72,
+    energyCost: 15,
+    color: '#84cc16',
+    twoHanded: true,
+    speed: 38,
+    explosiveRadius: 11.5,
   },
   {
     id: 'minigun',
-    key: '5',
+    key: '—',
     name: 'Storm Vulcan',
+    category: 'heavy',
+    fireStyle: 'bullet',
     role: 'Blistering rotary cannon',
     price: 4500,
-    damage: 22,
-    cooldown: 0.08,
+    damage: 24,
+    cooldown: 0.065,
     energyCost: 2,
     color: '#facc15',
+    twoHanded: true,
+    spread: 0.055,
+    speed: 98,
   },
   {
     id: 'rocket',
-    key: '6',
+    key: '—',
     name: 'Valkyrie RPG',
+    category: 'heavy',
+    fireStyle: 'explosive',
     role: 'Heavy explosive rocket',
     price: 5800,
-    damage: 145,
-    cooldown: 1.05,
-    energyCost: 24,
+    damage: 155,
+    cooldown: 1.0,
+    energyCost: 20,
     color: '#fb7185',
+    twoHanded: true,
+    speed: 62,
+    explosiveRadius: 13.5,
   },
 ];
 
@@ -455,8 +667,8 @@ export function getDefaultSaveData(): SaveData {
       apex: createDefaultVehicleConfig('apex'),
       sentinel: createDefaultVehicleConfig('sentinel'),
     },
-    ownedWeapons: ['repulsor'],
-    activeWeapon: 'repulsor',
+    ownedWeapons: ['repulsor', 'pistol', 'carbine'],
+    activeWeapon: 'pistol',
     heroStats: {
       maxHealth: 1,
       energyRegen: 1,
@@ -500,7 +712,7 @@ export function loadSaveData(): SaveData {
       ...base,
       ...parsed,
       ownedWeapons: Array.isArray(parsed.ownedWeapons) && parsed.ownedWeapons.length > 0
-        ? (Array.from(new Set(['repulsor', ...parsed.ownedWeapons])) as WeaponId[])
+        ? (Array.from(new Set(['repulsor', 'pistol', 'carbine', ...parsed.ownedWeapons])) as WeaponId[])
         : base.ownedWeapons,
       heroStats: parsed.heroStats
         ? { ...base.heroStats, ...parsed.heroStats }
@@ -656,6 +868,8 @@ export interface HudSnapshot {
   isGliding: boolean;
   isAirborne: boolean;
   isRunning: boolean;
+  isDead: boolean;
+  deathTimer: number;
   shockwaveCooldown: number; // 0..1 ready at 0
   shockwaveReady: boolean;
   repulsorCooldown: number;
@@ -675,6 +889,7 @@ export interface HudSnapshot {
   defeatedEnemies: number;
   wantedStars: number; // 0..5
   activeWeapon: WeaponId;
+  weaponDrawn: boolean;
   garageFocus: 'vehicle' | 'hero';
   saveData: SaveData;
 }
